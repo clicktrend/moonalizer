@@ -12,7 +12,7 @@ import { analyzeLocation, CRITERIA } from './core/criteria';
 import { getHijriMonthConjunction, gregorianToHijri } from './core/hijri';
 import { fetchWeatherForSighting } from './core/weather';
 import { buildLaypersonGuide } from './core/guide';
-import { BasemapStyle, GlobeView } from './components/GlobeView';
+import { BasemapStyle, FlightMode, GlobeView } from './components/GlobeView';
 import { HorizonSkyView } from './components/HorizonSkyView';
 import { TopBar, ViewMode } from './components/TopBar';
 import { SightingInspector } from './components/SightingInspector';
@@ -64,6 +64,7 @@ export function App() {
   const [flyToTrigger, setFlyToTrigger] = useState(0);
 
   const [basemap, setBasemap] = useState<BasemapStyle>('satellite');
+  const [flightMode, setFlightMode] = useState<FlightMode>('direct');
   const [overlayOpacity, setOverlayOpacity] = useState(0.75);
   const [redLightMode, setRedLightMode] = useState(false);
 
@@ -287,6 +288,7 @@ export function App() {
               globeTime={globeMoment.time}
               redLightMode={redLightMode}
               cameraMode={viewMode}
+              flightMode={flightMode}
               horizonAzimuthDeg={horizonAzimuthDeg}
               horizonCovered={horizonVisible}
               onDiveReady={() => setHorizonVisible(true)}
@@ -298,6 +300,8 @@ export function App() {
               globeTimeLabelDe={globeMoment.labelDe}
               basemap={basemap}
               onBasemapChange={setBasemap}
+              flightMode={flightMode}
+              onFlightModeChange={setFlightMode}
               overlayOpacity={overlayOpacity}
               onOverlayOpacityChange={setOverlayOpacity}
             />

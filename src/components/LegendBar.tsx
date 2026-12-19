@@ -1,6 +1,6 @@
 import { CriterionId, GridComputationResult } from '../core/types';
 import { CRITERIA } from '../core/criteria';
-import { BasemapStyle } from './GlobeView';
+import { BasemapStyle, FlightMode } from './GlobeView';
 
 interface LegendBarProps {
   criterion: CriterionId;
@@ -9,6 +9,8 @@ interface LegendBarProps {
   globeTimeLabelDe: string;
   basemap: BasemapStyle;
   onBasemapChange: (style: BasemapStyle) => void;
+  flightMode: FlightMode;
+  onFlightModeChange: (mode: FlightMode) => void;
   overlayOpacity: number;
   onOverlayOpacityChange: (alpha: number) => void;
 }
@@ -20,6 +22,8 @@ export function LegendBar({
   globeTimeLabelDe,
   basemap,
   onBasemapChange,
+  flightMode,
+  onFlightModeChange,
   overlayOpacity,
   onOverlayOpacityChange,
 }: LegendBarProps) {
@@ -71,6 +75,24 @@ export function LegendBar({
             onChange={(e) => onOverlayOpacityChange(Number(e.target.value))}
           />
         </label>
+        <div className="basemap-switch" role="group" aria-label="Flugkurs beim Übergang">
+          <button
+            type="button"
+            className={`chip-toggle ${flightMode === 'direct' ? 'is-active' : ''}`}
+            onClick={() => onFlightModeChange('direct')}
+            title="Direkt über die Stadt reinzoomen und Horizont aufrichten"
+          >
+            Flug: Direkt
+          </button>
+          <button
+            type="button"
+            className={`chip-toggle ${flightMode === 'orbit' ? 'is-active' : ''}`}
+            onClick={() => onFlightModeChange('orbit')}
+            title="Erst rauszoomen, um die Erde zur Sonne schwenken, dann eintauchen"
+          >
+            Orbit
+          </button>
+        </div>
         <div className="basemap-switch" role="group" aria-label="Kartenstil">
           <button
             type="button"
