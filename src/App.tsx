@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type * as Cesium from 'cesium';
 import {
   AtmosphericConditions,
   CrescentType,
@@ -67,6 +68,8 @@ export function App() {
   const [flightMode, setFlightMode] = useState<FlightMode>('direct');
   const [overlayOpacity, setOverlayOpacity] = useState(0.75);
   const [redLightMode, setRedLightMode] = useState(false);
+  const [cesiumViewer, setCesiumViewer] = useState<Cesium.Viewer | null>(null);
+  const [horizonScrubTime, setHorizonScrubTime] = useState<Date | null>(null);
 
   // Global grid computed off main thread via Web Worker
   const [grid, setGrid] = useState<GridComputationResult | null>(null);
@@ -242,17 +245,29 @@ export function App() {
 
   const handleViewModeChange = (next: ViewMode) => {
     if (next === 'globe') {
-      // Fade out Horizon overlay immediately so the Cesium orbital pull-back is visible!
+      // Fade out Horizon HUD immediately so the Cesium orbital pull-back is visible
       setHorizonVisible(false);
+      setHorizonScrubTime(null);
     }
     setViewMode(next);
   };
 
-  const horizonAzimuthDeg = useMemo(() => {
-    const geom = analysis.ephemeris.atBestTime ?? analysis.ephemeris.atSunEvent;
+  const handleViewerReady = useCallback((viewer: Cesium.Viewer | null) => {
+    setCesiumViewer(viewer);
+  }, []);
+
+  // Shared center azimuth between Sun and Moon at sunset so Cesium & Horizon HUD align identically
+  const horizonCenterAzDeg = useMemo(() => {
+    const geom = analysis.ephemeris.atSunEvent ?? analysis.ephemeris.atBestTime;
     if (!geom) return crescentType === 'evening' ? 270 : 90;
-    return geom.moon.azimuth;
-  }, [analysis.ephemeris.atBestTime, analysis.ephemeris.atSunEvent, crescentType]);
+    return (geom.sun.azimuth + geom.dazSigned * 0.45 + 360) % 360;
+  }, [analysis.ephemeris.atSunEvent, analysis.ephemeris.atBestTime, crescentType]);
+
+  // In Horizon mode, Cesium's real Sun follows the live time scrubber (starting at exact sunset!)
+  const activeGlobeTime =
+    viewMode === 'horizon'
+      ? (horizonScrubTime ?? analysis.ephemeris.sunsetOrSunrise ?? globeMoment.time)
+      : globeMoment.time;
 
   return (
     <div className="app-shell" data-theme={redLightMode ? 'redlight' : 'observatory'}>
@@ -287,21 +302,24 @@ export function App() {
               overlayOpacity={overlayOpacity}
               onOverlayOpacityChange={setOverlayOpacity}
               flyToTrigger={flyToTrigger}
-              globeTime={globeMoment.time}
+              globeTime={activeGlobeTime}
               redLightMode={redLightMode}
               cameraMode={viewMode}
               flightMode={flightMode}
               onFlightModeChange={setFlightMode}
-              horizonAzimuthDeg={horizonAzimuthDeg}
+              horizonCenterAzDeg={horizonCenterAzDeg}
               horizonCovered={horizonVisible}
               onDiveReady={() => setHorizonVisible(true)}
+              onViewerReady={handleViewerReady}
             />
-            <LegendBar
-              criterion={criterion}
-              grid={grid}
-              globeTime={globeMoment.time}
-              globeTimeLabelDe={globeMoment.labelDe}
-            />
+            {!horizonVisible && (
+              <LegendBar
+                criterion={criterion}
+                grid={grid}
+                globeTime={globeMoment.time}
+                globeTimeLabelDe={globeMoment.labelDe}
+              />
+            )}
           </div>
 
           <div
@@ -314,6 +332,9 @@ export function App() {
               atmosphere={atmosphere}
               redLightMode={redLightMode}
               isVisible={horizonVisible}
+              cesiumViewer={cesiumViewer}
+              horizonCenterAzDeg={horizonCenterAzDeg}
+              onScrubTimeChange={setHorizonScrubTime}
               onBackToGlobe={() => handleViewModeChange('globe')}
             />
           </div>

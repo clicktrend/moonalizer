@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Cesium from 'cesium';
+import * as Astronomy from 'astronomy-engine';
 import {
   AtmosphericConditions,
   ObserverLocation,
@@ -6,7 +8,6 @@ import {
 } from '../core/types';
 import { computeCelestialGeometry } from '../core/ephemeris';
 import { azimuthToCompassDe, formatLocalTime } from '../core/guide';
-import * as Astronomy from 'astronomy-engine';
 
 interface HorizonSkyViewProps {
   analysis: SightingAnalysis;
@@ -14,69 +15,16 @@ interface HorizonSkyViewProps {
   atmosphere?: AtmosphericConditions;
   redLightMode: boolean;
   isVisible: boolean;
+  cesiumViewer: Cesium.Viewer | null;
+  horizonCenterAzDeg: number;
+  onScrubTimeChange: (time: Date | null) => void;
   onBackToGlobe: () => void;
 }
 
+const DEG2RAD = Math.PI / 180;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function lerpRgb(c1: [number, number, number], c2: [number, number, number], t: number): string {
-  const r = Math.round(lerp(c1[0], c2[0], t));
-  const g = Math.round(lerp(c1[1], c2[1], t));
-  const b = Math.round(lerp(c1[2], c2[2], t));
-  return `rgb(${r}, ${g}, ${b})`;
-}
-
-/**
- * Computes realistic twilight sky colors driven by solar altitude.
- */
-function twilightSkyColors(sunAltDeg: number, redLight: boolean): {
-  zenith: string;
-  mid: string;
-  horizon: string;
-  glowAlpha: number;
-} {
-  if (redLight) {
-    const t = clamp((sunAltDeg + 12) / 16, 0, 1);
-    return {
-      zenith: lerpRgb([10, 2, 2], [32, 6, 6], t),
-      mid: lerpRgb([18, 4, 4], [58, 12, 10], t),
-      horizon: lerpRgb([30, 7, 7], [96, 22, 16], t),
-      glowAlpha: 0.35 * t,
-    };
-  }
-
-  // sunAltDeg: +4 (bright pre-sunset) -> 0 (sunset) -> -6 (civil twilight) -> -12 (nautical twilight)
-  if (sunAltDeg >= 0) {
-    const t = clamp(sunAltDeg / 5, 0, 1);
-    return {
-      zenith: lerpRgb([22, 52, 102], [44, 102, 168], t),
-      mid: lerpRgb([88, 118, 152], [116, 166, 208], t),
-      horizon: lerpRgb([238, 158, 92], [234, 212, 178], t),
-      glowAlpha: 0.85,
-    };
-  }
-  if (sunAltDeg >= -6) {
-    const t = clamp((sunAltDeg + 6) / 6, 0, 1);
-    return {
-      zenith: lerpRgb([8, 16, 36], [22, 52, 102], t),
-      mid: lerpRgb([24, 42, 76], [88, 118, 152], t),
-      horizon: lerpRgb([138, 72, 48], [238, 158, 92], t),
-      glowAlpha: lerp(0.32, 0.82, t),
-    };
-  }
-  const t = clamp((sunAltDeg + 14) / 8, 0, 1);
-  return {
-    zenith: lerpRgb([4, 7, 16], [8, 16, 36], t),
-    mid: lerpRgb([9, 15, 30], [24, 42, 76], t),
-    horizon: lerpRgb([24, 32, 52], [138, 72, 48], t),
-    glowAlpha: lerp(0.04, 0.32, t),
-  };
 }
 
 /**
@@ -94,43 +42,86 @@ function drawCrescent(
 ) {
   ctx.save();
   ctx.translate(cx, cy);
-  // Rotate so +X points toward the Sun (bright limb direction)
-  // Canvas angle: 0 = right (+X), -PI/2 = up (-Y).
-  // Our brightLimbAngleRad: 0 = up, +PI/2 = right, PI = down.
   const canvasSunAngle = brightLimbAngleRad - Math.PI / 2;
   ctx.rotate(canvasSunAngle);
 
   // Subtle earthshine disk
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
-  ctx.fillStyle = redLight ? 'rgba(255, 110, 90, 0.10)' : 'rgba(200, 215, 240, 0.11)';
+  ctx.fillStyle = redLight ? 'rgba(255, 110, 90, 0.14)' : 'rgba(200, 218, 244, 0.16)';
   ctx.fill();
 
-  // Illuminated limb on the +X side (facing Sun)
   const k = clamp(illuminationFraction, 0.002, 0.998);
-  // Terminator ellipse x-radius: cos(phaseAngle) = 2*k - 1
   const termRx = Math.abs(2 * k - 1) * radius;
 
   ctx.beginPath();
-  // Outer sunlit semicircle on +X side: from -PI/2 to +PI/2 clockwise
   ctx.arc(0, 0, radius, -Math.PI / 2, Math.PI / 2, false);
-  // Inner terminator returning from +PI/2 to -PI/2
   if (k < 0.5) {
-    // Crescent: terminator curves into +X side
     ctx.ellipse(0, 0, termRx, radius, 0, Math.PI / 2, -Math.PI / 2, true);
   } else {
-    // Gibbous: terminator curves into -X side
     ctx.ellipse(0, 0, termRx, radius, 0, Math.PI / 2, -Math.PI / 2, false);
   }
   ctx.closePath();
 
-  const moonColor = redLight ? '#ff9d8f' : '#fff8e3';
-  ctx.shadowColor = redLight ? 'rgba(255, 80, 60, 0.7)' : 'rgba(255, 244, 210, 0.85)';
-  ctx.shadowBlur = Math.max(4, radius * 0.45);
+  const moonColor = redLight ? '#ff9d8f' : '#fff9e6';
+  ctx.shadowColor = redLight ? 'rgba(255, 80, 60, 0.75)' : 'rgba(255, 244, 210, 0.92)';
+  ctx.shadowBlur = Math.max(5, radius * 0.5);
   ctx.fillStyle = moonColor;
   ctx.fill();
 
   ctx.restore();
+}
+
+/**
+ * Projects an observer-local (azimuthDeg, altitudeDeg) celestial direction into exact
+ * screen pixel coordinates inside the live Cesium 3D viewport.
+ */
+function makeCesiumProjector(viewer: Cesium.Viewer) {
+  const camPos = viewer.camera.positionWC;
+  const camDir = viewer.camera.directionWC;
+  const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(camPos);
+  const rotMat = Cesium.Matrix4.getMatrix3(enuToFixed, new Cesium.Matrix3());
+  const localDir = new Cesium.Cartesian3();
+  const worldDir = new Cesium.Cartesian3();
+  const worldPt = new Cesium.Cartesian3();
+  const winOut = new Cesium.Cartesian2();
+  const FAR_DIST = 1e11;
+
+  // Estimate pixels per degree near screen center for accurate angular reticles (e.g. 5° binoculars)
+  const canvas = viewer.scene.canvas;
+  const wCss = canvas.clientWidth || 1;
+  const hCss = canvas.clientHeight || 1;
+  const frustum = viewer.camera.frustum as Cesium.PerspectiveFrustum;
+  const fovRad = frustum.fov ?? Math.PI / 3;
+  const maxDim = Math.max(wCss, hCss);
+  const focalPx = maxDim / (2 * Math.tan(fovRad / 2));
+  const pxPerDeg = focalPx * DEG2RAD;
+
+  const project = (azDeg: number, altDeg: number): { x: number; y: number } | null => {
+    const az = azDeg * DEG2RAD;
+    const alt = altDeg * DEG2RAD;
+    const cosAlt = Math.cos(alt);
+    localDir.x = cosAlt * Math.sin(az); // East
+    localDir.y = cosAlt * Math.cos(az); // North
+    localDir.z = Math.sin(alt); // Up
+
+    Cesium.Matrix3.multiplyByVector(rotMat, localDir, worldDir);
+    // Discard points behind the camera hemisphere
+    if (Cesium.Cartesian3.dot(worldDir, camDir) <= 0.08) {
+      return null;
+    }
+
+    Cesium.Cartesian3.multiplyByScalar(worldDir, FAR_DIST, worldPt);
+    Cesium.Cartesian3.add(camPos, worldPt, worldPt);
+
+    const win = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, worldPt, winOut);
+    if (!win || !Number.isFinite(win.x) || !Number.isFinite(win.y)) {
+      return null;
+    }
+    return { x: win.x, y: win.y };
+  };
+
+  return { project, pxPerDeg };
 }
 
 export function HorizonSkyView({
@@ -139,22 +130,14 @@ export function HorizonSkyView({
   atmosphere,
   redLightMode,
   isVisible,
+  cesiumViewer,
+  horizonCenterAzDeg,
+  onScrubTimeChange,
   onBackToGlobe,
 }: HorizonSkyViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [canvasTick, setCanvasTick] = useState(0);
   const { ephemeris, nearbyPlanets, trajectory } = analysis;
 
-  // Redraw crisply on viewport resize
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setCanvasTick((t) => t + 1));
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  }, []);
-
-  // Determine scrubber range (minutes offset from sunset/sunrise)
   const minOffset = trajectory.length ? trajectory[0].offsetFromSunEventMin : -20;
   const maxOffset = trajectory.length
     ? trajectory[trajectory.length - 1].offsetFromSunEventMin
@@ -167,7 +150,7 @@ export function HorizonSkyView({
     );
   }, [ephemeris.sunsetOrSunrise, ephemeris.bestTime]);
 
-  // Default to exact sunset/sunrise (0 min) so the Horizon View opens right at the solar horizon
+  // Default to exact sunset/sunrise (0 min) so Cesium's real Sun sits right on the horizon
   const [offsetMin, setOffsetMin] = useState<number>(0);
   const [showGrid, setShowGrid] = useState(true);
   const [showBinoculars, setShowBinoculars] = useState(true);
@@ -207,331 +190,31 @@ export function HorizonSkyView({
     return computeCelestialGeometry(t, observer, atmosphere);
   }, [ephemeris.sunsetOrSunrise, offsetMin, location, atmosphere]);
 
-  // Draw the interactive sky dome canvas
+  // Push live scrubbed time straight into Cesium so the real 3D Sun sets live into the horizon!
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !liveGeom || !ephemeris.sunsetOrSunrise) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
-    canvas.width = Math.round(rect.width * dpr);
-    canvas.height = Math.round(rect.height * dpr);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.scale(dpr, dpr);
-
-    const w = rect.width;
-    const h = rect.height;
-
-    // Field of view: centered horizontally between Sun & Moon at Best Time
-    const centerAz = ephemeris.atSunEvent
-      ? ephemeris.atSunEvent.sun.azimuth + (ephemeris.atSunEvent.dazSigned || 0) * 0.45
-      : liveGeom.sun.azimuth;
-
-    const fovAzDeg = 52;
-    const fovAltDeg = (fovAzDeg * h) / w;
-    const horizonY = h * 0.78;
-    const pxPerDeg = w / fovAzDeg;
-
-    const azToX = (az: number) => {
-      let diff = ((az - centerAz + 540) % 360) - 180;
-      if (diff < -180) diff += 360;
-      return w / 2 + diff * pxPerDeg;
-    };
-    const altToY = (alt: number) => horizonY - alt * pxPerDeg;
-
-    // 1. Twilight sky background
-    const sky = twilightSkyColors(liveGeom.sun.apparentAltitude, redLightMode);
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-    skyGrad.addColorStop(0, sky.zenith);
-    skyGrad.addColorStop(0.55, sky.mid);
-    skyGrad.addColorStop(1, sky.horizon);
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, w, horizonY);
-
-    // Solar glow on the horizon
-    const sunX = azToX(liveGeom.sun.azimuth);
-    const sunY = altToY(liveGeom.sun.apparentAltitude);
-    const glowR = Math.max(w * 0.28, 160);
-    const sunGlow = ctx.createRadialGradient(sunX, Math.min(sunY, horizonY + 12), 4, sunX, horizonY, glowR);
-    if (redLightMode) {
-      sunGlow.addColorStop(0, `rgba(255, 85, 65, ${sky.glowAlpha})`);
-      sunGlow.addColorStop(1, 'rgba(255, 85, 65, 0)');
-    } else {
-      sunGlow.addColorStop(0, `rgba(255, 200, 120, ${sky.glowAlpha})`);
-      sunGlow.addColorStop(0.45, `rgba(235, 130, 68, ${sky.glowAlpha * 0.42})`);
-      sunGlow.addColorStop(1, 'rgba(235, 130, 68, 0)');
+    if (isVisible && liveGeom) {
+      onScrubTimeChange(liveGeom.time);
+    } else if (!isVisible) {
+      onScrubTimeChange(null);
     }
-    ctx.fillStyle = sunGlow;
-    ctx.fillRect(0, 0, w, horizonY + 10);
+  }, [isVisible, liveGeom, onScrubTimeChange]);
 
-    // 2. Ground silhouette below horizon
-    const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-    groundGrad.addColorStop(0, redLightMode ? '#140505' : '#090e18');
-    groundGrad.addColorStop(1, redLightMode ? '#090202' : '#04070d');
-    ctx.fillStyle = groundGrad;
-    ctx.fillRect(0, horizonY, w, h - horizonY);
+  const handleRecenter = useCallback(() => {
+    if (!cesiumViewer || cesiumViewer.isDestroyed()) return;
+    const groundHeight = Math.max(450, (location.elevationMeters ?? 0) + 400);
+    cesiumViewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(location.lon, location.lat, groundHeight),
+      orientation: {
+        heading: Cesium.Math.toRadians(horizonCenterAzDeg),
+        pitch: Cesium.Math.toRadians(5),
+        roll: 0,
+      },
+      duration: 0.6,
+    });
+  }, [cesiumViewer, location, horizonCenterAzDeg]);
 
-    // Subtle distant horizon ridge silhouette
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY);
-    for (let x = 0; x <= w; x += 24) {
-      const ridge =
-        Math.sin(x * 0.012 + location.lon) * 3.5 +
-        Math.sin(x * 0.031 + location.lat) * 1.8;
-      ctx.lineTo(x, horizonY - Math.max(0, ridge));
-    }
-    ctx.lineTo(w, horizonY + 4);
-    ctx.lineTo(0, horizonY + 4);
-    ctx.closePath();
-    ctx.fillStyle = redLightMode ? '#1a0606' : '#0b1220';
-    ctx.fill();
-
-    // Horizon line
-    ctx.strokeStyle = redLightMode ? 'rgba(255, 110, 90, 0.45)' : 'rgba(220, 232, 248, 0.32)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY);
-    ctx.lineTo(w, horizonY);
-    ctx.stroke();
-
-    // 3. Optional 5° Alt-Az coordinate grid
-    if (showGrid) {
-      ctx.save();
-      ctx.strokeStyle = redLightMode
-        ? 'rgba(255, 110, 90, 0.14)'
-        : 'rgba(205, 224, 248, 0.14)';
-      ctx.fillStyle = redLightMode
-        ? 'rgba(255, 145, 130, 0.7)'
-        : 'rgba(210, 226, 246, 0.65)';
-      ctx.font = '11px "IBM Plex Mono", monospace';
-      ctx.lineWidth = 1;
-
-      const maxAltGrid = Math.ceil(fovAltDeg);
-      for (let alt = 5; alt <= maxAltGrid; alt += 5) {
-        const y = altToY(alt);
-        if (y < 14) break;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-        ctx.fillText(`+${alt}°`, 12, y - 4);
-      }
-
-      const startAz = Math.floor((centerAz - fovAzDeg / 2) / 5) * 5;
-      const endAz = Math.ceil((centerAz + fovAzDeg / 2) / 5) * 5;
-      for (let az = startAz; az <= endAz; az += 5) {
-        const normAz = ((az % 360) + 360) % 360;
-        const x = azToX(az);
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, horizonY);
-        ctx.stroke();
-
-        if (normAz % 10 === 0) {
-          ctx.fillText(`${normAz}°`, x - 12, horizonY + 18);
-        }
-        if (normAz % 45 === 0) {
-          ctx.save();
-          ctx.font = '600 12px "Space Grotesk", sans-serif';
-          ctx.fillStyle = redLightMode ? '#ff8b7d' : '#f4f6fa';
-          ctx.fillText(azimuthToCompassDe(normAz), x - 8, horizonY + 34);
-          ctx.restore();
-        }
-      }
-      ctx.restore();
-    }
-
-    // 4. Moon Trajectory Arc (pre-sunset to moonset!)
-    if (trajectory.length > 1) {
-      ctx.save();
-      ctx.beginPath();
-      let started = false;
-      for (const sample of trajectory) {
-        const sx = azToX(sample.moon.azimuth);
-        const sy = altToY(sample.moon.apparentAltitude);
-        if (!started) {
-          ctx.moveTo(sx, sy);
-          started = true;
-        } else {
-          ctx.lineTo(sx, sy);
-        }
-      }
-      ctx.strokeStyle = redLightMode
-        ? 'rgba(255, 130, 110, 0.45)'
-        : 'rgba(245, 185, 66, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Draw key time ticks along the lunar path
-      ctx.font = '10px "IBM Plex Mono", monospace';
-      ctx.fillStyle = redLightMode ? 'rgba(255, 165, 150, 0.85)' : 'rgba(245, 210, 128, 0.85)';
-      for (const sample of trajectory) {
-        if (sample.offsetFromSunEventMin % 15 !== 0) continue;
-        if (sample.moon.apparentAltitude < -1) continue;
-        const sx = azToX(sample.moon.azimuth);
-        const sy = altToY(sample.moon.apparentAltitude);
-        ctx.beginPath();
-        ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        const label =
-          sample.offsetFromSunEventMin === 0
-            ? 'SU'
-            : `${sample.offsetFromSunEventMin > 0 ? '+' : ''}${sample.offsetFromSunEventMin}m`;
-        ctx.fillText(label, sx + 6, sy - 4);
-      }
-      ctx.restore();
-    }
-
-    // 5. Nearby bright planets as sky anchors
-    for (const planet of nearbyPlanets) {
-      if (planet.apparentAltitude < 0.2) continue;
-      const px = azToX(planet.azimuth);
-      const py = altToY(planet.apparentAltitude);
-      if (px < 10 || px > w - 10 || py < 10 || py > horizonY) continue;
-
-      const pSize = clamp(4.2 - planet.magnitude * 0.55, 2, 5.5);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(px, py, pSize, 0, Math.PI * 2);
-      ctx.fillStyle = redLightMode ? '#ffb4a6' : '#e8f1ff';
-      ctx.shadowColor = redLightMode ? '#ff6347' : '#9ec5ff';
-      ctx.shadowBlur = 8;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.font = '500 12px "Space Grotesk", sans-serif';
-      ctx.fillStyle = redLightMode ? '#ffb4a6' : '#dce8fb';
-      ctx.fillText(planet.nameDe, px + 8, py + 4);
-      ctx.restore();
-    }
-
-    // 6. Sun (above or below horizon marker)
-    ctx.save();
-    if (liveGeom.sun.apparentAltitude > -0.6) {
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, Math.max(7, 0.27 * pxPerDeg), 0, Math.PI * 2);
-      ctx.fillStyle = redLightMode ? '#ff7c68' : '#fff0b3';
-      ctx.shadowColor = redLightMode ? '#ff4433' : '#ffaa33';
-      ctx.shadowBlur = 18;
-      ctx.fill();
-    } else {
-      // Sub-horizon reference crosshair
-      ctx.strokeStyle = redLightMode ? 'rgba(255, 110, 90, 0.55)' : 'rgba(255, 195, 100, 0.55)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, 6, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.font = '10px "IBM Plex Mono", monospace';
-      ctx.fillStyle = redLightMode ? '#ff9988' : '#ffd285';
-      ctx.fillText(`Sonne (${liveGeom.sun.apparentAltitude.toFixed(1)}°)`, sunX + 10, sunY + 3);
-    }
-    ctx.restore();
-
-    // 7. Moon & Calibration / Binoculars Reticle
-    const moonX = azToX(liveGeom.moon.azimuth);
-    const moonY = altToY(liveGeom.moon.apparentAltitude);
-
-    // Pre-sunset / solar calibration vector line from Sun -> Moon
-    if (showCalibration) {
-      ctx.save();
-      ctx.strokeStyle = redLightMode
-        ? 'rgba(255, 150, 130, 0.5)'
-        : 'rgba(126, 211, 255, 0.55)';
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      ctx.moveTo(sunX, sunY);
-      ctx.lineTo(moonX, moonY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      const midX = (sunX + moonX) / 2;
-      const midY = Math.min((sunY + moonY) / 2 - 6, horizonY - 16);
-      ctx.font = '11px "IBM Plex Mono", monospace';
-      ctx.fillStyle = redLightMode ? '#ffa899' : '#9ad8ff';
-      ctx.fillText(
-        `ΔAz ${liveGeom.dazSigned >= 0 ? '+' : ''}${liveGeom.dazSigned.toFixed(1)}° · ΔH +${liveGeom.arcv.toFixed(1)}°`,
-        midX + 12,
-        midY,
-      );
-      ctx.restore();
-    }
-
-    // 5° Binoculars (10x50) FOV circle around Moon
-    if (showBinoculars && liveGeom.moon.apparentAltitude > -2) {
-      const binoRadiusPx = 2.5 * pxPerDeg; // 5° diameter = 2.5° radius
-      ctx.save();
-      ctx.strokeStyle = redLightMode
-        ? 'rgba(255, 130, 110, 0.55)'
-        : 'rgba(245, 185, 66, 0.65)';
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(moonX, moonY, binoRadiusPx, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.font = '10px "IBM Plex Mono", monospace';
-      ctx.fillStyle = redLightMode ? '#ff9988' : '#f5cf78';
-      ctx.fillText('10×50 Fernglas (5°)', moonX + binoRadiusPx + 8, moonY - binoRadiusPx + 12);
-      ctx.restore();
-    }
-
-    // Draw the lunar crescent in the sky (slightly boosted radius so it remains readable at 1x)
-    const visualMoonR = Math.max(8, 0.35 * pxPerDeg);
-    if (liveGeom.moon.apparentAltitude > -1) {
-      drawCrescent(
-        ctx,
-        moonX,
-        moonY,
-        visualMoonR,
-        liveGeom.illuminationFraction,
-        liveGeom.brightLimbAngleRad,
-        redLightMode,
-      );
-    }
-
-    // 8. Optics Loupe (top-right magnified crescent inset showing true horn tilt!)
-    const loupeR = 54;
-    const loupeX = w - loupeR - 22;
-    const loupeY = loupeR + 22;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(loupeX, loupeY, loupeR, 0, Math.PI * 2);
-    ctx.fillStyle = redLightMode ? 'rgba(18, 4, 4, 0.88)' : 'rgba(8, 14, 26, 0.84)';
-    ctx.fill();
-    ctx.strokeStyle = redLightMode
-      ? 'rgba(255, 110, 90, 0.45)'
-      : 'rgba(190, 212, 240, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    drawCrescent(
-      ctx,
-      loupeX,
-      loupeY,
-      30,
-      liveGeom.illuminationFraction,
-      liveGeom.brightLimbAngleRad,
-      redLightMode,
-    );
-
-    ctx.font = '11px "IBM Plex Mono", monospace';
-    ctx.fillStyle = redLightMode ? '#ffb4a6' : '#d2dff2';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      `Sichel ${(liveGeom.illuminationFraction * 100).toFixed(2)} %`,
-      loupeX,
-      loupeY + loupeR + 16,
-    );
-    ctx.fillText(
-      `Breite W' ${liveGeom.crescentWidthArcmin.toFixed(2)}'`,
-      loupeX,
-      loupeY + loupeR + 30,
-    );
-    ctx.restore();
-  }, [
+  // Keep latest render parameters in a ref so Cesium's 60fps postRender draws with zero React lag
+  const drawStateRef = useRef({
     liveGeom,
     ephemeris,
     nearbyPlanets,
@@ -539,11 +222,397 @@ export function HorizonSkyView({
     showGrid,
     showBinoculars,
     showCalibration,
-    location.lat,
-    location.lon,
     redLightMode,
+    horizonCenterAzDeg,
+  });
+  drawStateRef.current = {
+    liveGeom,
+    ephemeris,
+    nearbyPlanets,
+    trajectory,
+    showGrid,
+    showBinoculars,
+    showCalibration,
+    redLightMode,
+    horizonCenterAzDeg,
+  };
+
+  const renderHudFrame = useCallback(() => {
+    const canvas = canvasRef.current;
+    const {
+      liveGeom: geom,
+      ephemeris: eph,
+      nearbyPlanets: planets,
+      trajectory: traj,
+      showGrid: gridOn,
+      showBinoculars: binoOn,
+      showCalibration: calOn,
+      redLightMode: redLight,
+      horizonCenterAzDeg: centerAz,
+    } = drawStateRef.current;
+
+    if (!canvas || !geom || !eph.sunsetOrSunrise) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const targetW = Math.round(rect.width * dpr);
+    const targetH = Math.round(rect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Use live Cesium camera projection when available (pixel-locked to real 3D horizon & Sun!)
+    let project: (azDeg: number, altDeg: number) => { x: number; y: number } | null;
+    let pxPerDeg: number;
+
+    if (cesiumViewer && !cesiumViewer.isDestroyed()) {
+      const proj = makeCesiumProjector(cesiumViewer);
+      project = proj.project;
+      pxPerDeg = proj.pxPerDeg;
+    } else {
+      // Fallback 2D projection if WebGL failed
+      const fovAzDeg = 60;
+      pxPerDeg = w / fovAzDeg;
+      const horizonY = h * 0.7;
+      ctx.fillStyle = redLight ? '#120303' : '#091426';
+      ctx.fillRect(0, 0, w, h);
+      project = (azDeg: number, altDeg: number) => {
+        let diff = ((azDeg - centerAz + 540) % 360) - 180;
+        if (diff < -180) diff += 360;
+        return { x: w / 2 + diff * pxPerDeg, y: horizonY - altDeg * pxPerDeg };
+      };
+    }
+
+    // Use unrefracted Sun/Moon coordinates to match Cesium's exact geometric Sun position (zero jump!)
+    const sunPt = project(geom.sun.azimuth, geom.sun.altitude);
+    const moonPt = project(geom.moon.azimuth, geom.moon.altitude);
+
+    // Subtle twilight horizon glow only once the Sun has dipped below the horizon (keeps daytime sea/land crisp!)
+    if (sunPt && geom.sun.altitude < -1.5 && geom.sun.altitude >= -14) {
+      const duskStrength = clamp(1 - Math.abs(geom.sun.altitude + 4.5) / 10, 0, 1) * 0.24;
+      if (duskStrength > 0.02) {
+        ctx.save();
+        // Clip twilight glow cleanly above the horizon line so terrain/sea stays crisp
+        const horizonClipY = Math.max(0, sunPt.y - geom.sun.altitude * pxPerDeg);
+        ctx.beginPath();
+        ctx.rect(0, 0, w, horizonClipY + 12);
+        ctx.clip();
+        const glowR = Math.max(w * 0.34, 220);
+        const grad = ctx.createRadialGradient(sunPt.x, horizonClipY, 6, sunPt.x, horizonClipY, glowR);
+        if (redLight) {
+          grad.addColorStop(0, `rgba(255, 80, 60, ${duskStrength})`);
+          grad.addColorStop(1, 'rgba(255, 80, 60, 0)');
+        } else {
+          grad.addColorStop(0, `rgba(255, 155, 75, ${duskStrength})`);
+          grad.addColorStop(0.5, `rgba(195, 92, 48, ${duskStrength * 0.38})`);
+          grad.addColorStop(1, 'rgba(195, 92, 48, 0)');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, horizonClipY + 12);
+        ctx.restore();
+      }
+    }
+
+    // 1. Optional 5° Alt-Az coordinate grid projected onto live Cesium 3D sky
+    if (gridOn) {
+      ctx.save();
+      const azMin = Math.floor((centerAz - 65) / 5) * 5;
+      const azMax = Math.ceil((centerAz + 65) / 5) * 5;
+
+      // Altitude curves (0° horizon highlighted + every 5° up to 30°)
+      for (let alt = 0; alt <= 30; alt += 5) {
+        ctx.beginPath();
+        let started = false;
+        let labelPt: { x: number; y: number } | null = null;
+        for (let az = azMin; az <= azMax; az += 2) {
+          const p = project(az, alt);
+          if (!p) {
+            started = false;
+            continue;
+          }
+          if (!started) {
+            ctx.moveTo(p.x, p.y);
+            started = true;
+          } else {
+            ctx.lineTo(p.x, p.y);
+          }
+          if (!labelPt && p.x >= 18 && p.x <= 90 && p.y >= 64 && p.y <= h - 90) {
+            labelPt = p;
+          }
+        }
+        ctx.strokeStyle =
+          alt === 0
+            ? redLight
+              ? 'rgba(255, 120, 100, 0.55)'
+              : 'rgba(242, 183, 73, 0.52)'
+            : redLight
+              ? 'rgba(255, 110, 90, 0.18)'
+              : 'rgba(220, 236, 255, 0.22)';
+        ctx.lineWidth = alt === 0 ? 1.25 : 1;
+        ctx.stroke();
+
+        if (labelPt && alt > 0) {
+          ctx.font = '11px "IBM Plex Mono", monospace';
+          ctx.fillStyle = redLight ? 'rgba(255, 160, 145, 0.85)' : 'rgba(232, 242, 255, 0.85)';
+          ctx.fillText(`+${alt}°`, 14, labelPt.y - 4);
+        }
+      }
+
+      // Vertical azimuth meridians (every 5°) + compass ticks along 0° horizon
+      ctx.strokeStyle = redLight ? 'rgba(255, 110, 90, 0.16)' : 'rgba(220, 236, 255, 0.18)';
+      ctx.lineWidth = 1;
+      for (let az = azMin; az <= azMax; az += 5) {
+        ctx.beginPath();
+        let started = false;
+        for (let alt = 0; alt <= 30; alt += 3) {
+          const p = project(az, alt);
+          if (!p) {
+            started = false;
+            continue;
+          }
+          if (!started) {
+            ctx.moveTo(p.x, p.y);
+            started = true;
+          } else {
+            ctx.lineTo(p.x, p.y);
+          }
+        }
+        ctx.stroke();
+
+        const normAz = ((az % 360) + 360) % 360;
+        const hp = project(az, 0);
+        if (hp && hp.x >= 20 && hp.x <= w - 20 && hp.y >= 40 && hp.y <= h - 90) {
+          if (normAz % 10 === 0) {
+            ctx.font = '11px "IBM Plex Mono", monospace';
+            ctx.fillStyle = redLight ? 'rgba(255, 165, 150, 0.9)' : 'rgba(235, 244, 255, 0.9)';
+            ctx.fillText(`${normAz}°`, hp.x - 13, hp.y + 16);
+          }
+          if (normAz % 45 === 0) {
+            ctx.font = '600 12px "Space Grotesk", sans-serif';
+            ctx.fillStyle = redLight ? '#ff9988' : '#f2b749';
+            ctx.fillText(azimuthToCompassDe(normAz), hp.x - 10, hp.y + 32);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. Full Moon Trajectory Arc (-20m before sunset to moonset)
+    if (traj.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      let started = false;
+      for (const sample of traj) {
+        const sp = project(sample.moon.azimuth, sample.moon.altitude);
+        if (!sp) {
+          started = false;
+          continue;
+        }
+        if (!started) {
+          ctx.moveTo(sp.x, sp.y);
+          started = true;
+        } else {
+          ctx.lineTo(sp.x, sp.y);
+        }
+      }
+      ctx.strokeStyle = redLight
+        ? 'rgba(255, 130, 110, 0.65)'
+        : 'rgba(242, 183, 73, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = '11px "IBM Plex Mono", monospace';
+      ctx.fillStyle = redLight ? '#ffb3a6' : '#ffe194';
+      for (const sample of traj) {
+        if (sample.offsetFromSunEventMin % 15 !== 0) continue;
+        if (sample.moon.altitude < -2.5) continue;
+        const sp = project(sample.moon.azimuth, sample.moon.altitude);
+        if (!sp) continue;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        const label =
+          sample.offsetFromSunEventMin === 0
+            ? 'SU'
+            : `${sample.offsetFromSunEventMin > 0 ? '+' : ''}${sample.offsetFromSunEventMin}m`;
+        ctx.fillText(label, sp.x + 7, sp.y - 4);
+      }
+      ctx.restore();
+    }
+
+    // 3. Nearby bright planets as sky anchors
+    for (const planet of planets) {
+      if (planet.apparentAltitude < -0.5) continue;
+      const pp = project(planet.azimuth, planet.apparentAltitude);
+      if (!pp || pp.x < 10 || pp.x > w - 10 || pp.y < 10 || pp.y > h - 80) continue;
+
+      const pSize = clamp(4.2 - planet.magnitude * 0.55, 2.2, 5.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pp.x, pp.y, pSize, 0, Math.PI * 2);
+      ctx.fillStyle = redLight ? '#ffb4a6' : '#ffffff';
+      ctx.shadowColor = redLight ? '#ff6347' : '#8fc4ff';
+      ctx.shadowBlur = 10;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.font = '600 12px "Space Grotesk", sans-serif';
+      ctx.fillStyle = redLight ? '#ffb4a6' : '#eef5ff';
+      ctx.fillText(planet.nameDe, pp.x + 9, pp.y + 4);
+      ctx.restore();
+    }
+
+    // 4. Sun marker (only once Cesium's real Sun has dropped fully below the horizon)
+    if (sunPt && geom.sun.altitude < -1.4) {
+      ctx.save();
+      ctx.strokeStyle = redLight ? 'rgba(255, 120, 100, 0.75)' : 'rgba(255, 206, 115, 0.78)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(sunPt.x, sunPt.y, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = '11px "IBM Plex Mono", monospace';
+      ctx.fillStyle = redLight ? '#ffa899' : '#ffd88a';
+      ctx.fillText(`Sonne (${geom.sun.altitude.toFixed(1)}°)`, sunPt.x + 11, sunPt.y + 4);
+      ctx.restore();
+    }
+
+    // 5. Solar Calibration Vector (from Cesium's real Sun -> Moon!)
+    if (calOn && sunPt && moonPt) {
+      ctx.save();
+      ctx.strokeStyle = redLight
+        ? 'rgba(255, 160, 140, 0.68)'
+        : 'rgba(130, 218, 255, 0.78)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sunPt.x, sunPt.y);
+      ctx.lineTo(moonPt.x, moonPt.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const midX = (sunPt.x + moonPt.x) / 2;
+      const midY = (sunPt.y + moonPt.y) / 2 - 10;
+      ctx.font = '11px "IBM Plex Mono", monospace';
+      ctx.fillStyle = redLight ? '#ffb3a6' : '#b2e4ff';
+      ctx.fillText(
+        `ΔAz ${geom.dazSigned >= 0 ? '+' : ''}${geom.dazSigned.toFixed(1)}° · ΔH ${geom.arcv >= 0 ? '+' : ''}${geom.arcv.toFixed(1)}°`,
+        midX + 10,
+        midY,
+      );
+      ctx.restore();
+    }
+
+    // 6. 5° Binoculars (10x50) FOV Circle & Crisp Bright-Limb Lunar Crescent
+    if (moonPt) {
+      if (binoOn && geom.moon.altitude > -3) {
+        const binoRadiusPx = 2.5 * pxPerDeg; // 5° diameter = 2.5° radius
+        ctx.save();
+        ctx.strokeStyle = redLight
+          ? 'rgba(255, 130, 110, 0.72)'
+          : 'rgba(242, 183, 73, 0.82)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(moonPt.x, moonPt.y, binoRadiusPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.font = '11px "IBM Plex Mono", monospace';
+        ctx.fillStyle = redLight ? '#ffa899' : '#ffe094';
+        ctx.fillText(
+          '10×50 Fernglas (5°)',
+          moonPt.x + binoRadiusPx + 8,
+          moonPt.y - binoRadiusPx + 14,
+        );
+        ctx.restore();
+      }
+
+      if (geom.moon.altitude > -2) {
+        const visualMoonR = Math.max(8, 0.34 * pxPerDeg);
+        drawCrescent(
+          ctx,
+          moonPt.x,
+          moonPt.y,
+          visualMoonR,
+          geom.illuminationFraction,
+          geom.brightLimbAngleRad,
+          redLight,
+        );
+      }
+    }
+
+    // 7. Optics Loupe (top-right magnified crescent inset showing true horn tilt)
+    const loupeR = 52;
+    const loupeX = w - loupeR - 20;
+    const loupeY = loupeR + 18;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(loupeX, loupeY, loupeR, 0, Math.PI * 2);
+    ctx.fillStyle = redLight ? 'rgba(18, 4, 4, 0.86)' : 'rgba(6, 11, 22, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = redLight ? 'rgba(255, 110, 90, 0.5)' : 'rgba(210, 226, 248, 0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    drawCrescent(
+      ctx,
+      loupeX,
+      loupeY,
+      29,
+      geom.illuminationFraction,
+      geom.brightLimbAngleRad,
+      redLight,
+    );
+
+    ctx.font = '11px "IBM Plex Mono", monospace';
+    ctx.fillStyle = redLight ? '#ffb4a6' : '#e6eefb';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `Sichel ${(geom.illuminationFraction * 100).toFixed(2)} %`,
+      loupeX,
+      loupeY + loupeR + 16,
+    );
+    ctx.fillText(
+      `Breite W' ${geom.crescentWidthArcmin.toFixed(2)}'`,
+      loupeX,
+      loupeY + loupeR + 30,
+    );
+    ctx.restore();
+  }, [cesiumViewer]);
+
+  // Bind directly to Cesium's postRender event so the HUD stays 100% pixel-locked at 60fps
+  useEffect(() => {
+    if (!isVisible) return;
+    renderHudFrame();
+
+    if (cesiumViewer && !cesiumViewer.isDestroyed()) {
+      const removeListener = cesiumViewer.scene.postRender.addEventListener(renderHudFrame);
+      return () => {
+        removeListener();
+      };
+    }
+
+    const onResize = () => renderHudFrame();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [
     isVisible,
-    canvasTick,
+    cesiumViewer,
+    renderHudFrame,
+    liveGeom,
+    showGrid,
+    showBinoculars,
+    showCalibration,
+    redLightMode,
   ]);
 
   if (!ephemeris.sunsetOrSunrise || !liveGeom) {
@@ -565,7 +634,7 @@ export function HorizonSkyView({
       <canvas
         ref={canvasRef}
         className="sky-canvas"
-        aria-label="Interaktive Horizont-Ansicht mit Sonne, Mondsichel, Bahnkurve und Planeten"
+        aria-label="Astronomisches Horizont-Overlay über der 3D-Ansicht mit Sonne, Mondsichel, Bahnkurve und Planeten"
       />
 
       <div className="sky-hud-top">
@@ -594,6 +663,14 @@ export function HorizonSkyView({
             onClick={() => setShowCalibration((v) => !v)}
           >
             Sonnen-Kalibrierung
+          </button>
+          <button
+            type="button"
+            className="chip-toggle"
+            onClick={handleRecenter}
+            title="Kamera wieder genau auf Mond & Sonnenuntergang ausrichten"
+          >
+            Zentrieren
           </button>
           <a
             className="chip-toggle"
