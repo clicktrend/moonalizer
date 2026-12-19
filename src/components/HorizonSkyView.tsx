@@ -745,10 +745,6 @@ export function HorizonSkyView({
       />
 
       <div className="sky-hud-top">
-        <button type="button" className="btn-secondary" onClick={onBackToGlobe}>
-          Zurück zum Globus
-        </button>
-
         <div className="sky-toggles">
           <button
             type="button"
