@@ -92,53 +92,6 @@ function computeLimbPose(
   return { destination, direction, up };
 }
 
-/**
- * Computes a dramatic low-orbit overlook pose ~320 km behind the city at ~160 km altitude,
- * looking past the city toward the sunset horizon (Earth limb + Sun visible above the landscape).
- */
-function computeOverlookPose(
-  lat: number,
-  lon: number,
-  azimuthDeg: number,
-): { destination: Cesium.Cartesian3; heading: number; pitch: number } {
-  const cityPos = Cesium.Cartesian3.fromDegrees(lon, lat, 0);
-  const cityUp = Cesium.Cartesian3.normalize(cityPos, new Cesium.Cartesian3());
-
-  // Local East-North-Up tangent basis
-  let east = Cesium.Cartesian3.cross(Cesium.Cartesian3.UNIT_Z, cityUp, new Cesium.Cartesian3());
-  if (Cesium.Cartesian3.magnitudeSquared(east) < 1e-6) {
-    east = Cesium.Cartesian3.clone(Cesium.Cartesian3.UNIT_X);
-  } else {
-    Cesium.Cartesian3.normalize(east, east);
-  }
-  const north = Cesium.Cartesian3.normalize(
-    Cesium.Cartesian3.cross(cityUp, east, new Cesium.Cartesian3()),
-    new Cesium.Cartesian3(),
-  );
-
-  const azRad = azimuthDeg * DEG2RAD;
-  const lookDir = Cesium.Cartesian3.add(
-    Cesium.Cartesian3.multiplyByScalar(north, Math.cos(azRad), new Cesium.Cartesian3()),
-    Cesium.Cartesian3.multiplyByScalar(east, Math.sin(azRad), new Cesium.Cartesian3()),
-    new Cesium.Cartesian3(),
-  );
-
-  // Pull 320 km behind the city and 160 km above ground
-  const behind = Cesium.Cartesian3.multiplyByScalar(lookDir, -320000, new Cesium.Cartesian3());
-  const up = Cesium.Cartesian3.multiplyByScalar(cityUp, 160000, new Cesium.Cartesian3());
-  const destination = Cesium.Cartesian3.add(
-    Cesium.Cartesian3.add(cityPos, behind, new Cesium.Cartesian3()),
-    up,
-    new Cesium.Cartesian3(),
-  );
-
-  return {
-    destination,
-    heading: azRad,
-    pitch: Cesium.Math.toRadians(-17),
-  };
-}
-
 function flyToStep(
   viewer: Cesium.Viewer,
   options: Parameters<Cesium.Camera['flyTo']>[0],
@@ -557,46 +510,46 @@ export function GlobeView({
 
       (async () => {
         if (activeFlightMode === 'direct') {
-          // Direct course: Zoom straight in over the city, then tilt horizon into place (no pull-back!)
+          // Direct ("falling stone") course:
+          // Stage 1: Steep accelerating drop straight toward the city while aligning heading to Sun/Moon
           if (overlayLayerRef.current) {
             overlayLayerRef.current.alpha = 0;
           }
 
-          // Stage 1: Zoom directly into low-orbit overlook behind the city, already facing sunset azimuth
-          const overlook = computeOverlookPose(loc.lat, loc.lon, azDeg);
-          const okOverlook = await flyToStep(viewer, {
-            destination: overlook.destination,
+          const dropHeight = Math.max(12000, (loc.elevationMeters ?? 0) + 12000);
+          const okDrop = await flyToStep(viewer, {
+            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, dropHeight),
             orientation: {
-              heading: overlook.heading,
-              pitch: overlook.pitch,
+              heading: Cesium.Math.toRadians(azDeg),
+              pitch: Cesium.Math.toRadians(-78),
               roll: 0,
             },
-            duration: 1.25,
-            easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+            duration: 1.05,
+            easingFunction: Cesium.EasingFunction.QUADRATIC_IN,
           });
-          if (!okOverlook || !isActive()) return;
+          if (!okDrop || !isActive()) return;
 
-          // Stage 2: Pitch up gently into the horizon while gliding forward to ground level & cross-fading
+          // Stage 2: Pull up sharply right before impact -> sweep up onto the sunset horizon & cross-fade!
           let revealed = false;
           revealTimer = window.setTimeout(() => {
             if (isActive() && !revealed) {
               revealed = true;
               onDiveReadyRef.current();
             }
-          }, 680);
+          }, 640);
 
-          const okLand = await flyToStep(viewer, {
+          const okPullUp = await flyToStep(viewer, {
             destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
             orientation: {
               heading: Cesium.Math.toRadians(azDeg),
               pitch: Cesium.Math.toRadians(1.5),
               roll: 0,
             },
-            duration: 1.05,
-            easingFunction: Cesium.EasingFunction.QUADRATIC_IN_OUT,
+            duration: 0.95,
+            easingFunction: Cesium.EasingFunction.CUBIC_OUT,
           });
           if (revealTimer !== null) window.clearTimeout(revealTimer);
-          if (okLand && isActive() && !revealed) {
+          if (okPullUp && isActive() && !revealed) {
             revealed = true;
             onDiveReadyRef.current();
           }
@@ -705,19 +658,19 @@ export function GlobeView({
 
     (async () => {
       if (activeFlightMode === 'direct') {
-        // Direct reverse: Lift off horizon to the city overlook, then smoothly rise to North-up globe view
-        const overlook = computeOverlookPose(loc.lat, loc.lon, azDeg);
-        const okOverlook = await flyToStep(viewer, {
-          destination: overlook.destination,
+        // Direct reverse: Tilt down from horizon over the city, then shoot straight back up to orbit
+        const liftHeight = Math.max(35000, (loc.elevationMeters ?? 0) + 35000);
+        const okLift = await flyToStep(viewer, {
+          destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, liftHeight),
           orientation: {
-            heading: overlook.heading,
-            pitch: overlook.pitch,
+            heading: Cesium.Math.toRadians(azDeg),
+            pitch: Cesium.Math.toRadians(-72),
             roll: 0,
           },
-          duration: 0.85,
-          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+          duration: 0.7,
+          easingFunction: Cesium.EasingFunction.CUBIC_IN,
         });
-        if (!okOverlook || !isActive()) return;
+        if (!okLift || !isActive()) return;
 
         if (overlayLayerRef.current) {
           overlayLayerRef.current.alpha = opacity;
@@ -731,7 +684,7 @@ export function GlobeView({
             roll: 0,
           },
           duration: 1.05,
-          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+          easingFunction: Cesium.EasingFunction.CUBIC_OUT,
         });
         return;
       }
