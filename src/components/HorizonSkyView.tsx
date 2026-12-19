@@ -703,8 +703,6 @@ export function HorizonSkyView({
     );
   }
 
-  const streetViewUrl = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${location.lat.toFixed(5)},${location.lon.toFixed(5)}&heading=${liveGeom.moon.azimuth.toFixed(1)}&pitch=${Math.max(0, liveGeom.moon.apparentAltitude).toFixed(1)}`;
-
   return (
     <div className="sky-stage">
       <canvas
@@ -737,15 +735,6 @@ export function HorizonSkyView({
           >
             Kriterien
           </button>
-          <a
-            className="chip-toggle"
-            href={streetViewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Öffnet Google Street View exakt in Richtung der Mondsichel"
-          >
-            Street View ({Math.round(liveGeom.moon.azimuth)}°)
-          </a>
         </div>
       </div>
 
