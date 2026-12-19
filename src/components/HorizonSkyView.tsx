@@ -199,20 +199,6 @@ export function HorizonSkyView({
     }
   }, [isVisible, liveGeom, onScrubTimeChange]);
 
-  const handleRecenter = useCallback(() => {
-    if (!cesiumViewer || cesiumViewer.isDestroyed()) return;
-    const groundHeight = Math.max(450, (location.elevationMeters ?? 0) + 400);
-    cesiumViewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(location.lon, location.lat, groundHeight),
-      orientation: {
-        heading: Cesium.Math.toRadians(horizonCenterAzDeg),
-        pitch: Cesium.Math.toRadians(5),
-        roll: 0,
-      },
-      duration: 0.6,
-    });
-  }, [cesiumViewer, location, horizonCenterAzDeg]);
-
   // Keep latest render parameters in a ref so Cesium's 60fps postRender draws with zero React lag
   const drawStateRef = useRef({
     liveGeom,
@@ -663,14 +649,6 @@ export function HorizonSkyView({
             onClick={() => setShowCalibration((v) => !v)}
           >
             Sonnen-Kalibrierung
-          </button>
-          <button
-            type="button"
-            className="chip-toggle"
-            onClick={handleRecenter}
-            title="Kamera wieder genau auf Mond & Sonnenuntergang ausrichten"
-          >
-            Zentrieren
           </button>
           <a
             className="chip-toggle"

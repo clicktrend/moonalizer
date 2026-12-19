@@ -315,6 +315,7 @@ export function GlobeView({
     }
 
     // Initial camera: orbit view, or ground horizon if opened directly via ?view=horizon
+    viewer.scene.screenSpaceCameraController.enableInputs = cameraMode !== 'horizon';
     if (cameraMode === 'horizon') {
       viewer.camera.setView({
         destination: Cesium.Cartesian3.fromDegrees(
@@ -461,6 +462,8 @@ export function GlobeView({
       terminatorLayerRef.current.alpha = cameraMode === 'horizon' ? 0 : 1;
     }
     if (viewer && !viewer.isDestroyed()) {
+      // Disable all globe drag/zoom/tilt inputs in Horizon mode so the observer's exact position stays locked
+      viewer.scene.screenSpaceCameraController.enableInputs = cameraMode !== 'horizon';
       // Hide Cesium's low-res moon sprite in Horizon mode since our HUD renders the crisp bright-limb crescent
       if (viewer.scene.moon) {
         viewer.scene.moon.show = cameraMode !== 'horizon';
