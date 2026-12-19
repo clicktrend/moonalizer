@@ -88,6 +88,11 @@ export function GlobeView({
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#0b1322');
     viewer.scene.globe.enableLighting = true;
     viewer.scene.globe.showGroundAtmosphere = true;
+    // Keep the day/night terminator visible at all zoom levels (Cesium defaults to fading it out below ~10,000 km)
+    viewer.scene.globe.lightingFadeOutDistance = 1;
+    viewer.scene.globe.lightingFadeInDistance = 2;
+    viewer.scene.globe.nightFadeOutDistance = 1;
+    viewer.scene.globe.nightFadeInDistance = 2;
     viewer.clock.shouldAnimate = false;
     if (viewer.scene.skyAtmosphere) {
       viewer.scene.skyAtmosphere.show = true;
@@ -264,7 +269,7 @@ export function GlobeView({
       destination: Cesium.Cartesian3.fromDegrees(
         selectedLocation.lon,
         selectedLocation.lat,
-        4200000,
+        8500000,
       ),
       duration: 1.4,
     });

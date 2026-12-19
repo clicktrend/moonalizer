@@ -261,6 +261,7 @@ export function App() {
               <LegendBar
                 criterion={criterion}
                 grid={grid}
+                globeTime={globeTime}
                 basemap={basemap}
                 onBasemapChange={setBasemap}
                 overlayOpacity={overlayOpacity}

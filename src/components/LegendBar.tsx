@@ -5,6 +5,7 @@ import { BasemapStyle } from './GlobeView';
 interface LegendBarProps {
   criterion: CriterionId;
   grid: GridComputationResult | null;
+  globeTime: Date | null;
   basemap: BasemapStyle;
   onBasemapChange: (style: BasemapStyle) => void;
   overlayOpacity: number;
@@ -14,6 +15,7 @@ interface LegendBarProps {
 export function LegendBar({
   criterion,
   grid,
+  globeTime,
   basemap,
   onBasemapChange,
   overlayOpacity,
@@ -22,6 +24,9 @@ export function LegendBar({
   const info = CRITERIA[criterion];
   const conjStr = grid
     ? `${grid.geocentricConjunctionIso.replace('T', ' ').slice(0, 19)} UTC`
+    : '—';
+  const globeTimeStr = globeTime
+    ? `${globeTime.toISOString().replace('T', ' ').slice(11, 16)} UTC`
     : '—';
 
   return (
@@ -42,6 +47,9 @@ export function LegendBar({
       </div>
 
       <div className="legend-meta">
+        <span className="mono-num" title="Aktuelle Beleuchtungszeit des 3D-Globus (Best Time des Standorts)">
+          Globus: {globeTimeStr}
+        </span>
         <span className="mono-num" title="Geozentrische Neumond-Konjunktion">
           Konjunktion: {conjStr}
         </span>
