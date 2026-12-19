@@ -23,6 +23,7 @@ export interface CriterionInfo {
   name: string;
   reference: string;
   scoreLabel: string;
+  evaluationMoment: 'best-time' | 'sun-event';
   zones: readonly ZoneMeta[];
   evaluate: (ephemeris: EphemerisSnapshot) => CriterionEvaluation;
 }
@@ -33,6 +34,7 @@ export const CRITERIA: Record<CriterionId, CriterionInfo> = {
     name: 'Odeh (2006)',
     reference: 'ICOP / Experimental Astronomy 18',
     scoreLabel: 'V-Wert',
+    evaluationMoment: 'best-time',
     zones: ODEH_ZONES,
     evaluate: evaluateOdeh,
   },
@@ -41,6 +43,7 @@ export const CRITERIA: Record<CriterionId, CriterionInfo> = {
     name: 'Yallop (1997)',
     reference: 'HMNAO Technical Note No. 69',
     scoreLabel: 'q-Wert',
+    evaluationMoment: 'best-time',
     zones: YALLOP_ZONES,
     evaluate: evaluateYallop,
   },
@@ -49,6 +52,7 @@ export const CRITERIA: Record<CriterionId, CriterionInfo> = {
     name: 'SAAO (1993)',
     reference: 'Caldwell & Laney / Südafrika',
     scoreLabel: 'ARCV-Überschuss',
+    evaluationMoment: 'sun-event',
     zones: SAAO_ZONES,
     evaluate: evaluateSaao,
   },
@@ -57,6 +61,7 @@ export const CRITERIA: Record<CriterionId, CriterionInfo> = {
     name: 'Diyanet / Istanbul',
     reference: '8° Elongation · 5° Höhe',
     scoreLabel: 'Schwellen-Abstand',
+    evaluationMoment: 'sun-event',
     zones: DIYANET_ZONES,
     evaluate: evaluateDiyanet,
   },

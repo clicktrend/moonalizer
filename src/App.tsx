@@ -8,7 +8,7 @@ import {
   ObserverLocation,
   WeatherForecast,
 } from './core/types';
-import { analyzeLocation } from './core/criteria';
+import { analyzeLocation, CRITERIA } from './core/criteria';
 import { getHijriMonthConjunction, gregorianToHijri } from './core/hijri';
 import { fetchWeatherForSighting } from './core/weather';
 import { buildLaypersonGuide } from './core/guide';
@@ -215,13 +215,28 @@ export function App() {
     }
   };
 
-  const globeTime = useMemo(
-    () =>
-      analysis.ephemeris.bestTime ??
-      analysis.ephemeris.sunsetOrSunrise ??
-      null,
-    [analysis.ephemeris.bestTime, analysis.ephemeris.sunsetOrSunrise],
-  );
+  const globeMoment = useMemo(() => {
+    const info = CRITERIA[criterion];
+    if (info.evaluationMoment === 'sun-event') {
+      return {
+        time: analysis.ephemeris.sunsetOrSunrise ?? analysis.ephemeris.bestTime ?? null,
+        labelDe: crescentType === 'evening' ? 'Sonnenuntergang' : 'Sonnenaufgang',
+      };
+    }
+    return {
+      time: analysis.ephemeris.bestTime ?? analysis.ephemeris.sunsetOrSunrise ?? null,
+      labelDe: analysis.ephemeris.bestTime
+        ? 'Best Time'
+        : crescentType === 'evening'
+          ? 'Sonnenuntergang'
+          : 'Sonnenaufgang',
+    };
+  }, [
+    criterion,
+    crescentType,
+    analysis.ephemeris.bestTime,
+    analysis.ephemeris.sunsetOrSunrise,
+  ]);
 
   return (
     <div className="app-shell" data-theme={redLightMode ? 'redlight' : 'observatory'}>
@@ -255,13 +270,14 @@ export function App() {
                 basemap={basemap}
                 overlayOpacity={overlayOpacity}
                 flyToTrigger={flyToTrigger}
-                globeTime={globeTime}
+                globeTime={globeMoment.time}
                 redLightMode={redLightMode}
               />
               <LegendBar
                 criterion={criterion}
                 grid={grid}
-                globeTime={globeTime}
+                globeTime={globeMoment.time}
+                globeTimeLabelDe={globeMoment.labelDe}
                 basemap={basemap}
                 onBasemapChange={setBasemap}
                 overlayOpacity={overlayOpacity}

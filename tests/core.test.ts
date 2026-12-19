@@ -4,7 +4,11 @@ import { analyzeLocation } from '../src/core/criteria';
 import { computeVisibilityGrid } from '../src/core/grid';
 import { computeSkyTransparency } from '../src/core/weather';
 import { buildLaypersonGuide } from '../src/core/guide';
-import { atmosphericRefractionDeg, computeCelestialGeometry } from '../src/core/ephemeris';
+import {
+  atmosphericRefractionDeg,
+  computeCelestialGeometry,
+  getSubsolarPoint,
+} from '../src/core/ephemeris';
 import * as Astronomy from 'astronomy-engine';
 
 describe('Moonalizer Core Astronomy Engine', () => {
@@ -135,5 +139,23 @@ describe('Moonalizer Core Astronomy Engine', () => {
       }
       prevAppAlt = geom.sun.apparentAltitude;
     }
+  });
+
+  it('places the subsolar terminator right on Mecca at local sunset', () => {
+    const mecca = { lat: 21.4225, lon: 39.8262, elevationMeters: 0 };
+    const analysis = analyzeLocation('2026-12-10', mecca, 'diyanet');
+    const sunset = analysis.ephemeris.sunsetOrSunrise!;
+    const sub = getSubsolarPoint(sunset);
+
+    const d2r = Math.PI / 180;
+    const sinAlt =
+      Math.sin(mecca.lat * d2r) * Math.sin(sub.lat * d2r) +
+      Math.cos(mecca.lat * d2r) *
+        Math.cos(sub.lat * d2r) *
+        Math.cos((mecca.lon - sub.lon) * d2r);
+    const altDeg = Math.asin(sinAlt) * (180 / Math.PI);
+    // At sunset, geometric sun center is ~-0.83° (refraction + solar radius)
+    expect(altDeg).toBeGreaterThan(-1.5);
+    expect(altDeg).toBeLessThan(0.5);
   });
 });

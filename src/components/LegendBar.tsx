@@ -6,6 +6,7 @@ interface LegendBarProps {
   criterion: CriterionId;
   grid: GridComputationResult | null;
   globeTime: Date | null;
+  globeTimeLabelDe: string;
   basemap: BasemapStyle;
   onBasemapChange: (style: BasemapStyle) => void;
   overlayOpacity: number;
@@ -16,6 +17,7 @@ export function LegendBar({
   criterion,
   grid,
   globeTime,
+  globeTimeLabelDe,
   basemap,
   onBasemapChange,
   overlayOpacity,
@@ -47,8 +49,8 @@ export function LegendBar({
       </div>
 
       <div className="legend-meta">
-        <span className="mono-num" title="Aktuelle Beleuchtungszeit des 3D-Globus (Best Time des Standorts)">
-          Globus: {globeTimeStr}
+        <span className="mono-num" title="Aktuelle Beleuchtungszeit des 3D-Globus passend zum aktiven Kriterium">
+          Globus: {globeTimeStr} ({globeTimeLabelDe})
         </span>
         <span className="mono-num" title="Geozentrische Neumond-Konjunktion">
           Konjunktion: {conjStr}

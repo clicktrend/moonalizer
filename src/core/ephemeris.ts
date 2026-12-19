@@ -449,3 +449,16 @@ export function computeSkyTrajectory(
 
   return samples;
 }
+
+/**
+ * Computes the exact subsolar point (geographic lat/lon where the Sun is at zenith) for a UTC timestamp.
+ */
+export function getSubsolarPoint(time: Date): { lat: number; lon: number } {
+  const geoVec = Astronomy.GeoVector(Astronomy.Body.Sun, time, true);
+  const eq = Astronomy.EquatorFromVector(geoVec);
+  const gmstHours = Astronomy.SiderealTime(time);
+  let lon = (eq.ra - gmstHours) * 15;
+  lon = ((lon + 540) % 360) - 180;
+  return { lat: eq.dec, lon };
+}
+

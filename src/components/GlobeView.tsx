@@ -3,8 +3,73 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { GridComputationResult, ObserverLocation } from '../core/types';
 import { renderGridToContourCanvas } from '../core/grid';
+import { getSubsolarPoint } from '../core/ephemeris';
 
 export type BasemapStyle = 'satellite' | 'dark';
+
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+
+/**
+ * Renders a translucent day/twilight/night terminator mask + crisp sunset line
+ * so the night side stays clearly readable without turning pitch black.
+ */
+function renderTerminatorCanvas(time: Date, width = 360, height = 180): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const { lat: subLat, lon: subLon } = getSubsolarPoint(time);
+  const sinSubLat = Math.sin(subLat * DEG2RAD);
+  const cosSubLat = Math.cos(subLat * DEG2RAD);
+
+  const img = ctx.createImageData(width, height);
+  const data = img.data;
+
+  for (let y = 0; y < height; y++) {
+    const lat = 90 - ((y + 0.5) / height) * 180;
+    const sinLat = Math.sin(lat * DEG2RAD);
+    const cosLat = Math.cos(lat * DEG2RAD);
+
+    for (let x = 0; x < width; x++) {
+      const lon = -180 + ((x + 0.5) / width) * 360;
+      const cosDLon = Math.cos((lon - subLon) * DEG2RAD);
+      const sinAlt = Math.max(-1, Math.min(1, sinLat * sinSubLat + cosLat * cosSubLat * cosDLon));
+      const altDeg = Math.asin(sinAlt) * RAD2DEG;
+      const idx = (y * width + x) * 4;
+
+      if (altDeg > 0.6) {
+        // Full daylight: completely transparent
+        data[idx + 3] = 0;
+      } else if (altDeg >= -0.9) {
+        // Crisp golden twilight/sunset boundary line
+        const peak = 1 - Math.abs(altDeg + 0.15) / 0.75;
+        data[idx] = 242;
+        data[idx + 1] = 183;
+        data[idx + 2] = 73;
+        data[idx + 3] = Math.round(165 * Math.max(0.25, peak));
+      } else if (altDeg >= -12) {
+        // Civil & nautical twilight ramp (readable deep observatory navy)
+        const t = (-0.9 - altDeg) / 11.1;
+        data[idx] = 5;
+        data[idx + 1] = 10;
+        data[idx + 2] = 24;
+        data[idx + 3] = Math.round(52 + t * 88);
+      } else {
+        // Astronomical night: translucent dark veil (continents & zones stay legible!)
+        data[idx] = 4;
+        data[idx + 1] = 8;
+        data[idx + 2] = 20;
+        data[idx + 3] = 140;
+      }
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
 
 interface GlobeViewProps {
   grid: GridComputationResult | null;
@@ -44,6 +109,7 @@ export function GlobeView({
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const basemapLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const overlayLayerRef = useRef<Cesium.ImageryLayer | null>(null);
+  const terminatorLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const pinEntityRef = useRef<Cesium.Entity | null>(null);
   const onSelectRef = useRef(onSelectLocation);
   onSelectRef.current = onSelectLocation;
@@ -86,13 +152,9 @@ export function GlobeView({
 
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#060911');
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#0b1322');
-    viewer.scene.globe.enableLighting = true;
+    // Use our own translucent solar terminator layer instead of Cesium's pitch-black lighting
+    viewer.scene.globe.enableLighting = false;
     viewer.scene.globe.showGroundAtmosphere = true;
-    // Keep the day/night terminator visible at all zoom levels (Cesium defaults to fading it out below ~10,000 km)
-    viewer.scene.globe.lightingFadeOutDistance = 1;
-    viewer.scene.globe.lightingFadeInDistance = 2;
-    viewer.scene.globe.nightFadeOutDistance = 1;
-    viewer.scene.globe.nightFadeInDistance = 2;
     viewer.clock.shouldAnimate = false;
     if (viewer.scene.skyAtmosphere) {
       viewer.scene.skyAtmosphere.show = true;
@@ -140,6 +202,7 @@ export function GlobeView({
       viewerRef.current = null;
       basemapLayerRef.current = null;
       overlayLayerRef.current = null;
+      terminatorLayerRef.current = null;
       pinEntityRef.current = null;
     };
   }, []);
@@ -194,24 +257,38 @@ export function GlobeView({
       ),
     });
 
-    const layer = layers.addImageryProvider(provider);
+    // Place visibility contours right above basemap (index 1), beneath the terminator line
+    const insertIdx = Math.min(1, layers.length);
+    const layer = layers.addImageryProvider(provider, insertIdx);
     layer.alpha = overlayOpacity;
     overlayLayerRef.current = layer;
   }, [grid]);
 
-  // Sync Cesium Sun lighting (day/night terminator) to the selected city's Best Time (or sunset)
+  // Update translucent solar terminator & dusk line for the selected city's evaluation moment
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
 
-    const targetIso = globeTime
-      ? globeTime.toISOString()
-      : grid
-        ? `${grid.dateStr}T17:30:00Z`
-        : null;
-    if (!targetIso) return;
+    const targetDate = globeTime ?? (grid ? new Date(`${grid.dateStr}T17:30:00Z`) : null);
+    if (!targetDate) return;
 
-    viewer.clock.currentTime = Cesium.JulianDate.fromIso8601(targetIso);
+    viewer.clock.currentTime = Cesium.JulianDate.fromIso8601(targetDate.toISOString());
+
+    const layers = viewer.imageryLayers;
+    if (terminatorLayerRef.current) {
+      layers.remove(terminatorLayerRef.current, true);
+      terminatorLayerRef.current = null;
+    }
+
+    const termCanvas = renderTerminatorCanvas(targetDate, 360, 180);
+    const termProvider = new Cesium.SingleTileImageryProvider({
+      url: termCanvas.toDataURL('image/png'),
+      tileWidth: 360,
+      tileHeight: 180,
+      rectangle: Cesium.Rectangle.MAX_VALUE,
+    });
+    const termLayer = layers.addImageryProvider(termProvider);
+    terminatorLayerRef.current = termLayer;
   }, [globeTime, grid?.dateStr]);
 
   // Update overlay opacity without re-rasterizing
