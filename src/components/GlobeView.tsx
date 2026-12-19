@@ -516,53 +516,67 @@ export function GlobeView({
 
       (async () => {
         if (activeFlightMode === 'direct') {
-          // Direct ("falling stone") course:
-          // Stage 1: Steep accelerating drop straight toward the city while aligning heading to Sun/Moon
+          // Controlled helicopter landing:
+          // Stage 1: Decelerate from orbit down to ~18 km over the city so satellite landmarks sharpen
           if (overlayLayerRef.current) {
             overlayLayerRef.current.alpha = 0;
           }
 
-          const dropHeight = Math.max(12000, (loc.elevationMeters ?? 0) + 12000);
-          const okDrop = await flyToStep(viewer, {
-            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, dropHeight),
+          const approachHeight = Math.max(18000, (loc.elevationMeters ?? 0) + 18000);
+          const okApproach = await flyToStep(viewer, {
+            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, approachHeight),
             orientation: {
               heading: Cesium.Math.toRadians(azDeg),
-              pitch: Cesium.Math.toRadians(-78),
+              pitch: Cesium.Math.toRadians(-72),
               roll: 0,
             },
-            duration: 1.05,
-            easingFunction: Cesium.EasingFunction.QUADRATIC_IN,
+            duration: 2.0,
+            easingFunction: Cesium.EasingFunction.CUBIC_OUT,
           });
-          if (!okDrop || !isActive()) return;
+          if (!okApproach || !isActive()) return;
 
-          // Stage 2: Pull up sharply right before impact -> sweep up onto the sunset horizon & cross-fade!
+          // Stage 2: Gentle helicopter descent (18 km -> 1.5 km) while pitching up to survey city & western landmarks
+          const hoverHeight = Math.max(1500, (loc.elevationMeters ?? 0) + 1200);
+          const okHover = await flyToStep(viewer, {
+            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, hoverHeight),
+            orientation: {
+              heading: Cesium.Math.toRadians(azDeg),
+              pitch: Cesium.Math.toRadians(-14),
+              roll: 0,
+            },
+            duration: 2.2,
+            easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
+          });
+          if (!okHover || !isActive()) return;
+
+          // Stage 3: Settle onto the horizon (+1.5° pitch) and cross-fade gently into HorizonSkyView
           let revealed = false;
           revealTimer = window.setTimeout(() => {
             if (isActive() && !revealed) {
               revealed = true;
               onDiveReadyRef.current();
             }
-          }, 640);
+          }, 950);
 
-          const okPullUp = await flyToStep(viewer, {
+          const okSettle = await flyToStep(viewer, {
             destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
             orientation: {
               heading: Cesium.Math.toRadians(azDeg),
               pitch: Cesium.Math.toRadians(1.5),
               roll: 0,
             },
-            duration: 0.95,
+            duration: 1.35,
             easingFunction: Cesium.EasingFunction.CUBIC_OUT,
           });
           if (revealTimer !== null) window.clearTimeout(revealTimer);
-          if (okPullUp && isActive() && !revealed) {
+          if (okSettle && isActive() && !revealed) {
             revealed = true;
             onDiveReadyRef.current();
           }
           return;
         }
 
-        // Orbit course: (1) Pull back -> (2) Orbit to Sun-limb -> (3) Roll to 12 o'clock -> (4) Dive
+        // Orbit course: (1) Pull back -> (2) Orbit to Sun-limb -> (3) Roll to 12 o'clock -> (4) Controlled descent
         const camHeight = viewer.camera.positionCartographic?.height ?? 0;
         if (camHeight < 13500000) {
           const ok1 = await flyToStep(viewer, {
@@ -572,7 +586,7 @@ export function GlobeView({
               pitch: -Cesium.Math.PI_OVER_TWO,
               roll: 0,
             },
-            duration: 0.45,
+            duration: 0.65,
             easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
           });
           if (!ok1 || !isActive()) return;
@@ -585,7 +599,7 @@ export function GlobeView({
             direction: limbNorthUp.direction,
             up: limbNorthUp.up,
           },
-          duration: 0.95,
+          duration: 1.3,
           easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
         });
         if (!ok2 || !isActive()) return;
@@ -597,7 +611,7 @@ export function GlobeView({
             direction: limbHorizonFlat.direction,
             up: limbHorizonFlat.up,
           },
-          duration: 0.85,
+          duration: 1.1,
           easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
         });
         if (!ok3 || !isActive()) return;
@@ -612,7 +626,7 @@ export function GlobeView({
             revealed = true;
             onDiveReadyRef.current();
           }
-        }, 720);
+        }, 1450);
 
         const ok4 = await flyToStep(viewer, {
           destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
@@ -621,8 +635,8 @@ export function GlobeView({
             pitch: Cesium.Math.toRadians(-1.5),
             roll: 0,
           },
-          duration: 1.1,
-          easingFunction: Cesium.EasingFunction.QUADRATIC_IN_OUT,
+          duration: 1.9,
+          easingFunction: Cesium.EasingFunction.CUBIC_OUT,
         });
         if (revealTimer !== null) window.clearTimeout(revealTimer);
         if (ok4 && isActive() && !revealed) {
@@ -664,17 +678,17 @@ export function GlobeView({
 
     (async () => {
       if (activeFlightMode === 'direct') {
-        // Direct reverse: Tilt down from horizon over the city, then shoot straight back up to orbit
-        const liftHeight = Math.max(35000, (loc.elevationMeters ?? 0) + 35000);
+        // Controlled helicopter takeoff: rise smoothly over the city, then ascend to regional orbit
+        const liftHeight = Math.max(25000, (loc.elevationMeters ?? 0) + 25000);
         const okLift = await flyToStep(viewer, {
           destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, liftHeight),
           orientation: {
             heading: Cesium.Math.toRadians(azDeg),
-            pitch: Cesium.Math.toRadians(-72),
+            pitch: Cesium.Math.toRadians(-68),
             roll: 0,
           },
-          duration: 0.7,
-          easingFunction: Cesium.EasingFunction.CUBIC_IN,
+          duration: 1.15,
+          easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
         });
         if (!okLift || !isActive()) return;
 
@@ -689,7 +703,7 @@ export function GlobeView({
             pitch: -Cesium.Math.PI_OVER_TWO,
             roll: 0,
           },
-          duration: 1.05,
+          duration: 1.45,
           easingFunction: Cesium.EasingFunction.CUBIC_OUT,
         });
         return;
@@ -800,9 +814,9 @@ export function GlobeView({
               type="button"
               className={`chip-toggle ${flightMode === 'direct' ? 'is-active' : ''}`}
               onClick={() => onFlightModeChange('direct')}
-              title="Steiler Sturzflug auf die Stadt und kurz vor dem Aufprall zur Sonne schwenken"
+              title="Kontrollierte Hubschrauber-Landung über die Stadt zum Horizont (Satellitenbild & Landmarken sichtbar)"
             >
-              Flug: Direkt
+              Flug: Landung
             </button>
             <button
               type="button"
