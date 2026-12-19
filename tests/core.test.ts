@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import { getHijriMonthConjunction } from '../src/core/hijri';
+import { analyzeLocation } from '../src/core/criteria';
+import { computeVisibilityGrid } from '../src/core/grid';
+import { computeSkyTransparency } from '../src/core/weather';
+import { buildLaypersonGuide } from '../src/core/guide';
+
+describe('Moonalizer Core Astronomy Engine', () => {
+  it('computes Rajab 1448 geocentric conjunction matching mondsichtung.de reference (2026-12-09 00:51:51 UTC)', () => {
+    const info = getHijriMonthConjunction(1448, 7);
+    const refUtc = new Date('2026-12-09T00:51:51Z');
+    const diffSeconds = Math.abs(info.conjunctionUtc.getTime() - refUtc.getTime()) / 1000;
+
+    expect(info.name).toBe('Radschab');
+    // VSOP87/ELP2000 matches JPL DE440 conjunction within < 60s
+    expect(diffSeconds).toBeLessThan(60);
+    expect(info.candidateDates[0]).toBe('2026-12-09');
+    expect(info.candidateDates[1]).toBe('2026-12-10');
+  });
+
+  it('reproduces Odeh (2006) zones for Rajab 1448 Evening 1 (2026-12-09) across continents', () => {
+    // Reference: rajab-mond-1448-map-1.svg
+    // Berlin/Germany: Moonset before sunset (grey) or invisible
+    const berlin = analyzeLocation('2026-12-09', { lat: 52.52, lon: 13.4 }, 'odeh');
+    expect(['moonset-before-sunset', 'invisible']).toContain(berlin.evaluation.zone);
+
+    // Mecca: Moon above horizon, not visible (white / invisible)
+    const mecca = analyzeLocation('2026-12-09', { lat: 21.4225, lon: 39.8262 }, 'odeh');
+    expect(mecca.evaluation.zone).toBe('invisible');
+
+    // Cape Town (South Africa): Orange (Zone C — optical aid only)
+    const capeTown = analyzeLocation('2026-12-09', { lat: -33.9249, lon: 18.4241 }, 'odeh');
+    expect(capeTown.evaluation.zone).toBe('C');
+
+    // Lima (Peru) / Brasilia: Yellow (Zone B — naked eye under perfect conditions)
+    const lima = analyzeLocation('2026-12-09', { lat: -12.0464, lon: -77.0428 }, 'odeh');
+    expect(lima.evaluation.zone).toBe('B');
+
+    // South Pacific west of Peru (-15, -140): Green (Zone A — easily visible)
+    const pacific = analyzeLocation('2026-12-09', { lat: -15.0, lon: -140.0 }, 'odeh');
+    expect(pacific.evaluation.zone).toBe('A');
+  });
+
+  it('reproduces Odeh (2006) zones for Rajab 1448 Evening 2 (2026-12-10)', () => {
+    // Reference: rajab-mond-1448-map-2.svg
+    // Mecca, Istanbul, Cairo, New York: Green (Zone A)
+    const mecca = analyzeLocation('2026-12-10', { lat: 21.4225, lon: 39.8262 }, 'odeh');
+    expect(mecca.evaluation.zone).toBe('A');
+
+    const cairo = analyzeLocation('2026-12-10', { lat: 30.0444, lon: 31.2357 }, 'odeh');
+    expect(cairo.evaluation.zone).toBe('A');
+
+    // Cologne/Germany: Yellow or Orange band (B or C)
+    const cologne = analyzeLocation('2026-12-10', { lat: 50.9375, lon: 6.9603 }, 'odeh');
+    expect(['B', 'C']).toContain(cologne.evaluation.zone);
+  });
+
+  it('computes physically sane Yallop, SAAO, and Diyanet values with positive crescent width W in arcminutes', () => {
+    const mecca = analyzeLocation('2026-12-10', { lat: 21.4225, lon: 39.8262 }, 'yallop');
+    const geom = mecca.ephemeris.atBestTime!;
+    expect(geom).not.toBeNull();
+    // Crescent width W' should be realistic (~0.2..2.0 arcmin), NOT 0.0003 like the 2014 bug!
+    expect(geom.crescentWidthArcmin).toBeGreaterThan(0.15);
+    expect(geom.crescentWidthArcmin).toBeLessThan(3.0);
+    expect(geom.semiDiameterArcmin).toBeGreaterThan(14.5);
+    expect(geom.semiDiameterArcmin).toBeLessThan(17.0);
+    expect(mecca.allCriteria.yallop.zone).toBe('A');
+    expect(mecca.allCriteria.saao.zone).toBe('A');
+    expect(mecca.allCriteria.diyanet.zone).toBe('A');
+  });
+
+  it('computes global visibility grid swiftly', () => {
+    const grid = computeVisibilityGrid({
+      dateStr: '2026-12-09',
+      criterion: 'odeh',
+      crescentType: 'evening',
+      latStep: 5,
+      lonStep: 5,
+    });
+    expect(grid.rows).toBe(25);
+    expect(grid.cols).toBe(73);
+    expect(grid.zoneIndices.length).toBe(25 * 73);
+    expect(grid.computeMs).toBeLessThan(5000);
+  });
+
+  it('penalizes low horizon clouds more heavily than high cirrus and builds actionable layperson guide', () => {
+    const clear = computeSkyTransparency({
+      cloudLow: 0,
+      cloudMid: 0,
+      cloudHigh: 20,
+      cloudTotal: 20,
+      visibilityMeters: 25000,
+      aod: 0.1,
+    });
+    const lowOvercast = computeSkyTransparency({
+      cloudLow: 90,
+      cloudMid: 0,
+      cloudHigh: 0,
+      cloudTotal: 90,
+      visibilityMeters: 8000,
+      aod: 0.5,
+    });
+    expect(clear.score).toBeGreaterThan(0.8);
+    expect(lowOvercast.score).toBeLessThan(0.25);
+
+    const mecca = analyzeLocation('2026-12-10', { lat: 21.4225, lon: 39.8262, name: 'Mekka' }, 'odeh');
+    const guide = buildLaypersonGuide(mecca, null);
+    expect(guide.combinedProbabilityPct).toBeGreaterThan(80);
+    expect(guide.timeWindowDe).toBeTruthy();
+    expect(guide.handRuleDe).toContain('Horizont');
+  });
+});

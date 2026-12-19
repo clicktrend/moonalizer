@@ -1,0 +1,84 @@
+/* Hallmark · shape: app screen · genre: atmospheric · theme: Observatory (custom) · signature: 3D crescent visibility globe + live horizon sky dome · v2.0.0 */
+/* Critique: Dark instrument cockpit with single lunar-amber signal accent, tabular telemetry numerals, and true red-light field theme. */
+
+:root {
+  --font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Observatory surface ladder */
+  --color-bg: #060911;
+  --color-surface-1: #0c1220;
+  --color-surface-2: #121b2e;
+  --color-surface-3: #1a253d;
+  --color-border: rgba(186, 206, 236, 0.14);
+  --color-border-strong: rgba(186, 206, 236, 0.28);
+
+  /* Ink */
+  --color-ink: #eef3fa;
+  --color-ink-muted: #9eb0c9;
+  --color-ink-subtle: #6e819d;
+
+  /* Signal accent (lunar amber) */
+  --color-accent: #f2b749;
+  --color-accent-ink: #080b12;
+  --color-accent-soft: rgba(242, 183, 73, 0.16);
+  --color-focus: #f2b749;
+
+  /* Visibility zone semantic tints (inspector badges) */
+  --zone-a-bg: rgba(67, 160, 47, 0.2);
+  --zone-a-fg: #7de068;
+  --zone-b-bg: rgba(255, 224, 32, 0.18);
+  --zone-b-fg: #ffe766;
+  --zone-c-bg: rgba(255, 167, 38, 0.2);
+  --zone-c-fg: #ffbe63;
+  --zone-muted-bg: rgba(158, 176, 201, 0.14);
+  --zone-muted-fg: #b8c7dc;
+
+  /* Error & overlay */
+  --color-danger: #f06a6a;
+  --color-scrim: rgba(6, 9, 17, 0.82);
+
+  /* Radius & spacing scale */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+
+  /* Fixed app type scale */
+  --text-xs: 0.75rem;
+  --text-sm: 0.84rem;
+  --text-base: 0.94rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+}
+
+/* Astronomer red-light field mode: preserves scotopic night vision */
+[data-theme='redlight'] {
+  --color-bg: #080202;
+  --color-surface-1: #130404;
+  --color-surface-2: #1f0707;
+  --color-surface-3: #2d0b0b;
+  --color-border: rgba(255, 92, 74, 0.22);
+  --color-border-strong: rgba(255, 92, 74, 0.42);
+
+  --color-ink: #ffb3a6;
+  --color-ink-muted: #c86d60;
+  --color-ink-subtle: #8c4138;
+
+  --color-accent: #ff453a;
+  --color-accent-ink: #120202;
+  --color-accent-soft: rgba(255, 69, 58, 0.22);
+  --color-focus: #ff6961;
+
+  --zone-a-bg: rgba(255, 85, 70, 0.24);
+  --zone-a-fg: #ffb3a6;
+  --zone-b-bg: rgba(255, 85, 70, 0.18);
+  --zone-b-fg: #ff9c8e;
+  --zone-c-bg: rgba(255, 85, 70, 0.14);
+  --zone-c-fg: #e27e70;
+  --zone-muted-bg: rgba(200, 109, 96, 0.14);
+  --zone-muted-fg: #c86d60;
+
+  --color-danger: #ff6961;
+  --color-scrim: rgba(14, 2, 2, 0.88);
+}
