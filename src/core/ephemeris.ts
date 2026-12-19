@@ -26,21 +26,26 @@ export function shortestAngleDeg(a: number, b: number): number {
 }
 
 /**
- * Bennett's atmospheric refraction formula (in degrees) adjusted for local temperature and pressure.
- * Matches Accurate Times' pressure/temperature scaling (1010 hPa, 10°C standard).
+ * Saemundsson's (1986) / Meeus atmospheric refraction formula (in degrees) from true (unrefracted)
+ * altitude, adjusted for local temperature and pressure (1010 hPa, 10°C standard).
+ * Smoothly tapers to 0 below -1° so sub-horizon positions never exhibit step discontinuities.
  */
 export function atmosphericRefractionDeg(
   trueAltitudeDeg: number,
   atmosphere?: AtmosphericConditions,
 ): number {
-  if (trueAltitudeDeg < -5) return 0;
-  const h = Math.max(trueAltitudeDeg, -1.5);
-  // Bennett (1982) formula in arcminutes
-  const rArcmin = 1.0 / Math.tan((h + 7.31 / (h + 4.4)) * DEG2RAD);
+  if (trueAltitudeDeg <= -10 || trueAltitudeDeg > 90) return 0;
+  const h = Math.max(trueAltitudeDeg, -1.0);
+  // Saemundsson formula (takes true altitude, returns arcminutes; ~34' at h = -0.57°)
+  let rArcmin = 1.02 / Math.tan((h + 10.3 / (h + 5.11)) * DEG2RAD);
+  if (trueAltitudeDeg < -1.0) {
+    // Linear smooth taper from -1° down to -10° (zero jump, strictly monotonic)
+    rArcmin *= (trueAltitudeDeg + 10.0) / 9.0;
+  }
   const pressure = atmosphere?.pressureHpa ?? 1010;
   const tempC = atmosphere?.temperatureC ?? 10;
   const scale = (pressure / 1010) * (283 / (273 + tempC));
-  return (rArcmin * scale) / 60;
+  return Math.max(0, (rArcmin * scale) / 60);
 }
 
 /**

@@ -4,6 +4,8 @@ import { analyzeLocation } from '../src/core/criteria';
 import { computeVisibilityGrid } from '../src/core/grid';
 import { computeSkyTransparency } from '../src/core/weather';
 import { buildLaypersonGuide } from '../src/core/guide';
+import { atmosphericRefractionDeg, computeCelestialGeometry } from '../src/core/ephemeris';
+import * as Astronomy from 'astronomy-engine';
 
 describe('Moonalizer Core Astronomy Engine', () => {
   it('computes Rajab 1448 geocentric conjunction matching mondsichtung.de reference (2026-12-09 00:51:51 UTC)', () => {
@@ -108,5 +110,30 @@ describe('Moonalizer Core Astronomy Engine', () => {
     expect(guide.combinedProbabilityPct).toBeGreaterThan(80);
     expect(guide.timeWindowDe).toBeTruthy();
     expect(guide.handRuleDe).toContain('Horizont');
+  });
+
+  it('keeps apparent solar altitude strictly smooth with zero jump across sunset and -5 deg depression', () => {
+    // At true altitude -0.57°, standard refraction should lift body to ~0° apparent horizon
+    const horRefr = atmosphericRefractionDeg(-0.57);
+    expect(horRefr).toBeGreaterThan(0.5);
+    expect(horRefr).toBeLessThan(0.65);
+
+    const loc = { lat: 49.415, lon: 7.464, elevationMeters: 250 };
+    const analysis = analyzeLocation('2026-12-10', loc, 'odeh');
+    const sunset = analysis.ephemeris.sunsetOrSunrise!;
+    const observer = new Astronomy.Observer(loc.lat, loc.lon, loc.elevationMeters);
+
+    let prevAppAlt: number | null = null;
+    for (let m = -15; m <= 60; m++) {
+      const t = new Date(sunset.getTime() + m * 60000);
+      const geom = computeCelestialGeometry(t, observer);
+      if (prevAppAlt !== null) {
+        const step = prevAppAlt - geom.sun.apparentAltitude;
+        // Must decrease smoothly every minute, never jump > 0.35°/min
+        expect(step).toBeGreaterThan(0);
+        expect(step).toBeLessThan(0.35);
+      }
+      prevAppAlt = geom.sun.apparentAltitude;
+    }
   });
 });
