@@ -155,7 +155,6 @@ export function HorizonSkyView({
   const [offsetMin, setOffsetMin] = useState<number>(0);
   const [showGrid, setShowGrid] = useState(true);
   const [showBinoculars, setShowBinoculars] = useState(true);
-  const [showCalibration, setShowCalibration] = useState(true);
   const [showCriteriaHud, setShowCriteriaHud] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
 
@@ -216,7 +215,6 @@ export function HorizonSkyView({
     trajectory,
     showGrid,
     showBinoculars,
-    showCalibration,
     showCriteriaHud,
     redLightMode,
     horizonCenterAzDeg,
@@ -229,7 +227,6 @@ export function HorizonSkyView({
     trajectory,
     showGrid,
     showBinoculars,
-    showCalibration,
     showCriteriaHud,
     redLightMode,
     horizonCenterAzDeg,
@@ -245,7 +242,6 @@ export function HorizonSkyView({
       trajectory: traj,
       showGrid: gridOn,
       showBinoculars: binoOn,
-      showCalibration: calOn,
       showCriteriaHud: criteriaOn,
       redLightMode: redLight,
       horizonCenterAzDeg: centerAz,
@@ -489,33 +485,7 @@ export function HorizonSkyView({
       ctx.restore();
     }
 
-    // 5. Solar Calibration Vector (from Cesium's real Sun -> Moon!)
-    if (calOn && sunPt && moonPt) {
-      ctx.save();
-      ctx.strokeStyle = redLight
-        ? 'rgba(255, 160, 140, 0.68)'
-        : 'rgba(130, 218, 255, 0.78)';
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      ctx.moveTo(sunPt.x, sunPt.y);
-      ctx.lineTo(moonPt.x, moonPt.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      const midX = (sunPt.x + moonPt.x) / 2;
-      const midY = (sunPt.y + moonPt.y) / 2 - 10;
-      ctx.font = '11px "IBM Plex Mono", monospace';
-      ctx.fillStyle = redLight ? '#ffb3a6' : '#b2e4ff';
-      ctx.fillText(
-        `ΔAz ${geom.dazSigned >= 0 ? '+' : ''}${geom.dazSigned.toFixed(1)}° · ΔH ${geom.arcv >= 0 ? '+' : ''}${geom.arcv.toFixed(1)}°`,
-        midX + 10,
-        midY,
-      );
-      ctx.restore();
-    }
-
-    // 6. 5° Binoculars (10x50) FOV Circle & Crisp Bright-Limb Lunar Crescent
+    // 5. 5° Binoculars (10x50) FOV Circle & Crisp Bright-Limb Lunar Crescent
     if (moonPt) {
       if (binoOn && geom.moon.altitude > -3) {
         const binoRadiusPx = 2.5 * pxPerDeg; // 5° diameter = 2.5° radius
@@ -717,7 +687,6 @@ export function HorizonSkyView({
     instantCriteria,
     showGrid,
     showBinoculars,
-    showCalibration,
     showCriteriaHud,
     redLightMode,
   ]);
@@ -758,14 +727,7 @@ export function HorizonSkyView({
             className={`chip-toggle ${showBinoculars ? 'is-active' : ''}`}
             onClick={() => setShowBinoculars((v) => !v)}
           >
-            Fernglas-Kreis
-          </button>
-          <button
-            type="button"
-            className={`chip-toggle ${showCalibration ? 'is-active' : ''}`}
-            onClick={() => setShowCalibration((v) => !v)}
-          >
-            Sonnen-Kalibrierung
+            Fernglas
           </button>
           <button
             type="button"
