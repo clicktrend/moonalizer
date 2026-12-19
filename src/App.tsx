@@ -215,6 +215,14 @@ export function App() {
     }
   };
 
+  const globeTime = useMemo(
+    () =>
+      analysis.ephemeris.bestTime ??
+      analysis.ephemeris.sunsetOrSunrise ??
+      null,
+    [analysis.ephemeris.bestTime, analysis.ephemeris.sunsetOrSunrise],
+  );
+
   return (
     <div className="app-shell" data-theme={redLightMode ? 'redlight' : 'observatory'}>
       <TopBar
@@ -247,6 +255,7 @@ export function App() {
                 basemap={basemap}
                 overlayOpacity={overlayOpacity}
                 flyToTrigger={flyToTrigger}
+                globeTime={globeTime}
                 redLightMode={redLightMode}
               />
               <LegendBar

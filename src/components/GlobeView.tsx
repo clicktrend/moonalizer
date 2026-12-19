@@ -14,6 +14,7 @@ interface GlobeViewProps {
   basemap: BasemapStyle;
   overlayOpacity: number;
   flyToTrigger: number;
+  globeTime: Date | null;
   redLightMode: boolean;
 }
 
@@ -36,6 +37,7 @@ export function GlobeView({
   basemap,
   overlayOpacity,
   flyToTrigger,
+  globeTime,
   redLightMode,
 }: GlobeViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -86,6 +88,7 @@ export function GlobeView({
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#0b1322');
     viewer.scene.globe.enableLighting = true;
     viewer.scene.globe.showGroundAtmosphere = true;
+    viewer.clock.shouldAnimate = false;
     if (viewer.scene.skyAtmosphere) {
       viewer.scene.skyAtmosphere.show = true;
     }
@@ -189,11 +192,22 @@ export function GlobeView({
     const layer = layers.addImageryProvider(provider);
     layer.alpha = overlayOpacity;
     overlayLayerRef.current = layer;
-
-    // Sync sun lighting to 18:00 UTC of observation date for atmospheric realism
-    const julian = Cesium.JulianDate.fromIso8601(`${grid.dateStr}T17:30:00Z`);
-    viewer.clock.currentTime = julian;
   }, [grid]);
+
+  // Sync Cesium Sun lighting (day/night terminator) to the selected city's Best Time (or sunset)
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+
+    const targetIso = globeTime
+      ? globeTime.toISOString()
+      : grid
+        ? `${grid.dateStr}T17:30:00Z`
+        : null;
+    if (!targetIso) return;
+
+    viewer.clock.currentTime = Cesium.JulianDate.fromIso8601(targetIso);
+  }, [globeTime, grid?.dateStr]);
 
   // Update overlay opacity without re-rasterizing
   useEffect(() => {
