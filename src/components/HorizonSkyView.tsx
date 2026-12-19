@@ -167,17 +167,18 @@ export function HorizonSkyView({
     );
   }, [ephemeris.sunsetOrSunrise, ephemeris.bestTime]);
 
-  const [offsetMin, setOffsetMin] = useState<number>(bestOffsetMin);
+  // Default to exact sunset/sunrise (0 min) so the Horizon View opens right at the solar horizon
+  const [offsetMin, setOffsetMin] = useState<number>(0);
   const [showGrid, setShowGrid] = useState(true);
   const [showBinoculars, setShowBinoculars] = useState(true);
   const [showCalibration, setShowCalibration] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
 
-  // Reset scrubber to Best Time when location or date changes
+  // Reset scrubber to exact sunset/sunrise (0 min) when location, date, or view opens
   useEffect(() => {
-    setOffsetMin(clamp(bestOffsetMin, minOffset, maxOffset));
+    setOffsetMin(clamp(0, minOffset, maxOffset));
     setIsPlaying(false);
-  }, [bestOffsetMin, minOffset, maxOffset, ephemeris.dateStr, location.lat, location.lon]);
+  }, [minOffset, maxOffset, ephemeris.dateStr, location.lat, location.lon, isVisible]);
 
   // Playback loop
   useEffect(() => {

@@ -512,8 +512,6 @@ export function GlobeView({
         return;
       }
 
-      let revealTimer: number | null = null;
-
       (async () => {
         if (activeFlightMode === 'direct') {
           // Controlled helicopter landing:
@@ -549,15 +547,7 @@ export function GlobeView({
           });
           if (!okHover || !isActive()) return;
 
-          // Stage 3: Settle onto the horizon (+1.5° pitch) and cross-fade gently into HorizonSkyView
-          let revealed = false;
-          revealTimer = window.setTimeout(() => {
-            if (isActive() && !revealed) {
-              revealed = true;
-              onDiveReadyRef.current();
-            }
-          }, 950);
-
+          // Stage 3: Settle onto the horizon (+1.5° pitch), then reveal HorizonSkyView once landed
           const okSettle = await flyToStep(viewer, {
             destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
             orientation: {
@@ -568,9 +558,7 @@ export function GlobeView({
             duration: 1.35,
             easingFunction: Cesium.EasingFunction.CUBIC_OUT,
           });
-          if (revealTimer !== null) window.clearTimeout(revealTimer);
-          if (okSettle && isActive() && !revealed) {
-            revealed = true;
+          if (okSettle && isActive()) {
             onDiveReadyRef.current();
           }
           return;
@@ -620,14 +608,6 @@ export function GlobeView({
           overlayLayerRef.current.alpha = 0;
         }
 
-        let revealed = false;
-        revealTimer = window.setTimeout(() => {
-          if (isActive() && !revealed) {
-            revealed = true;
-            onDiveReadyRef.current();
-          }
-        }, 1450);
-
         const ok4 = await flyToStep(viewer, {
           destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
           orientation: {
@@ -638,16 +618,12 @@ export function GlobeView({
           duration: 1.9,
           easingFunction: Cesium.EasingFunction.CUBIC_OUT,
         });
-        if (revealTimer !== null) window.clearTimeout(revealTimer);
-        if (ok4 && isActive() && !revealed) {
-          revealed = true;
+        if (ok4 && isActive()) {
           onDiveReadyRef.current();
         }
       })();
 
-      return () => {
-        if (revealTimer !== null) window.clearTimeout(revealTimer);
-      };
+      return;
     }
 
     // Returning from Horizon -> Globe:
