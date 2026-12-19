@@ -176,12 +176,15 @@ interface GlobeViewProps {
   selectedLocation: ObserverLocation;
   onSelectLocation: (loc: ObserverLocation) => void;
   basemap: BasemapStyle;
+  onBasemapChange: (style: BasemapStyle) => void;
   overlayOpacity: number;
+  onOverlayOpacityChange: (alpha: number) => void;
   flyToTrigger: number;
   globeTime: Date | null;
   redLightMode: boolean;
   cameraMode: 'globe' | 'horizon';
   flightMode: FlightMode;
+  onFlightModeChange: (mode: FlightMode) => void;
   horizonAzimuthDeg: number;
   horizonCovered: boolean;
   onDiveReady: () => void;
@@ -204,12 +207,15 @@ export function GlobeView({
   selectedLocation,
   onSelectLocation,
   basemap,
+  onBasemapChange,
   overlayOpacity,
+  onOverlayOpacityChange,
   flyToTrigger,
   globeTime,
   redLightMode,
   cameraMode,
   flightMode,
+  onFlightModeChange,
   horizonAzimuthDeg,
   horizonCovered,
   onDiveReady,
@@ -786,14 +792,62 @@ export function GlobeView({
   return (
     <div className={`globe-stage ${redLightMode ? 'is-redlight' : ''}`}>
       <div ref={containerRef} className="cesium-mount" />
-      {gridLoading && (
-        <div className="globe-computing-badge" role="status" aria-live="polite">
-          Berechne globale Sichtbarkeitskonturen …
+
+      {cameraMode === 'globe' && (
+        <div className="globe-hud-toolbar" aria-label="Globus-Steuerung">
+          <div className="basemap-switch" role="group" aria-label="Flugkurs beim Übergang">
+            <button
+              type="button"
+              className={`chip-toggle ${flightMode === 'direct' ? 'is-active' : ''}`}
+              onClick={() => onFlightModeChange('direct')}
+              title="Steiler Sturzflug auf die Stadt und kurz vor dem Aufprall zur Sonne schwenken"
+            >
+              Flug: Direkt
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${flightMode === 'orbit' ? 'is-active' : ''}`}
+              onClick={() => onFlightModeChange('orbit')}
+              title="Rauszoomen, um die Erde zur Sonne schwenken, auf 12 Uhr drehen, dann eintauchen"
+            >
+              Orbit
+            </button>
+          </div>
+
+          <div className="basemap-switch" role="group" aria-label="Kartenstil">
+            <button
+              type="button"
+              className={`chip-toggle ${basemap === 'satellite' ? 'is-active' : ''}`}
+              onClick={() => onBasemapChange('satellite')}
+            >
+              Satellit
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${basemap === 'dark' ? 'is-active' : ''}`}
+              onClick={() => onBasemapChange('dark')}
+            >
+              Dunkel
+            </button>
+          </div>
+
+          <label className="opacity-control">
+            <span>Deckkraft</span>
+            <input
+              type="range"
+              min={0.15}
+              max={1}
+              step={0.05}
+              value={overlayOpacity}
+              onChange={(e) => onOverlayOpacityChange(Number(e.target.value))}
+            />
+          </label>
         </div>
       )}
-      {cameraMode === 'globe' && (
-        <div className="globe-hint">
-          Klicke auf einen beliebigen Punkt der Erde für Standort-Analyse &amp; Horizont-Ansicht
+
+      {gridLoading && (
+        <div className="globe-computing-badge" role="status" aria-live="polite">
+          Berechne Konturen …
         </div>
       )}
     </div>

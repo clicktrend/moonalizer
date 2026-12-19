@@ -283,12 +283,15 @@ export function App() {
               selectedLocation={effectiveLocation}
               onSelectLocation={(loc) => handleSelectLocation(loc, false)}
               basemap={basemap}
+              onBasemapChange={setBasemap}
               overlayOpacity={overlayOpacity}
+              onOverlayOpacityChange={setOverlayOpacity}
               flyToTrigger={flyToTrigger}
               globeTime={globeMoment.time}
               redLightMode={redLightMode}
               cameraMode={viewMode}
               flightMode={flightMode}
+              onFlightModeChange={setFlightMode}
               horizonAzimuthDeg={horizonAzimuthDeg}
               horizonCovered={horizonVisible}
               onDiveReady={() => setHorizonVisible(true)}
@@ -298,12 +301,6 @@ export function App() {
               grid={grid}
               globeTime={globeMoment.time}
               globeTimeLabelDe={globeMoment.labelDe}
-              basemap={basemap}
-              onBasemapChange={setBasemap}
-              flightMode={flightMode}
-              onFlightModeChange={setFlightMode}
-              overlayOpacity={overlayOpacity}
-              onOverlayOpacityChange={setOverlayOpacity}
             />
           </div>
 
