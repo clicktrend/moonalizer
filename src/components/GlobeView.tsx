@@ -81,6 +81,10 @@ interface GlobeViewProps {
   flyToTrigger: number;
   globeTime: Date | null;
   redLightMode: boolean;
+  cameraMode: 'globe' | 'horizon';
+  horizonAzimuthDeg: number;
+  horizonCovered: boolean;
+  onDiveReady: () => void;
 }
 
 const BASEMAP_URLS: Record<BasemapStyle, { url: string; credit: string }> = {
@@ -104,6 +108,10 @@ export function GlobeView({
   flyToTrigger,
   globeTime,
   redLightMode,
+  cameraMode,
+  horizonAzimuthDeg,
+  horizonCovered,
+  onDiveReady,
 }: GlobeViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
@@ -111,8 +119,13 @@ export function GlobeView({
   const overlayLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const terminatorLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const pinEntityRef = useRef<Cesium.Entity | null>(null);
+  const prevCameraModeRef = useRef<'globe' | 'horizon'>(cameraMode);
+  const horizonCoveredRef = useRef(horizonCovered);
+  horizonCoveredRef.current = horizonCovered;
   const onSelectRef = useRef(onSelectLocation);
   onSelectRef.current = onSelectLocation;
+  const onDiveReadyRef = useRef(onDiveReady);
+  onDiveReadyRef.current = onDiveReady;
 
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -173,10 +186,25 @@ export function GlobeView({
         });
     }
 
-    // Initial camera looking at Europe / MENA / Africa / Atlantic
-    viewer.camera.setView({
-      destination: Cesium.Cartesian3.fromDegrees(15, 22, 17500000),
-    });
+    // Initial camera: orbit view, or ground horizon if opened directly via ?view=horizon
+    if (cameraMode === 'horizon') {
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(
+          selectedLocation.lon,
+          selectedLocation.lat,
+          Math.max(800, (selectedLocation.elevationMeters ?? 0) + 600),
+        ),
+        orientation: {
+          heading: Cesium.Math.toRadians(horizonAzimuthDeg),
+          pitch: Cesium.Math.toRadians(3),
+          roll: 0,
+        },
+      });
+    } else {
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(15, 22, 17500000),
+      });
+    }
 
     // Click anywhere on the globe to inspect location
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
@@ -291,12 +319,149 @@ export function GlobeView({
     terminatorLayerRef.current = termLayer;
   }, [globeTime, grid?.dateStr]);
 
-  // Update overlay opacity without re-rasterizing
+  // Update overlay opacity without re-rasterizing (hidden while diving into ground horizon)
   useEffect(() => {
+    if (overlayLayerRef.current) {
+      overlayLayerRef.current.alpha = cameraMode === 'horizon' ? 0 : overlayOpacity;
+    }
+  }, [overlayOpacity, cameraMode]);
+
+  // Pause Cesium render loop once HorizonSkyView completely covers it; resume when uncovered
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+    if (horizonCovered) {
+      const id = window.setTimeout(() => {
+        if (!viewer.isDestroyed()) {
+          viewer.useDefaultRenderLoop = false;
+        }
+      }, 360);
+      return () => window.clearTimeout(id);
+    }
+    viewer.useDefaultRenderLoop = true;
+    viewer.render();
+  }, [horizonCovered]);
+
+  // Cinematic orbital dive (Globe -> Horizon) and orbital pull-back (Horizon -> Globe)
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+
+    const prevMode = prevCameraModeRef.current;
+    prevCameraModeRef.current = cameraMode;
+    if (prevMode === cameraMode) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    viewer.useDefaultRenderLoop = true;
+    viewer.camera.cancelFlight();
+
+    const groundHeight = Math.max(800, (selectedLocation.elevationMeters ?? 0) + 600);
+
+    if (cameraMode === 'horizon') {
+      // Hide contour overlay during atmospheric descent so the real Earth & horizon shine
+      if (overlayLayerRef.current) {
+        overlayLayerRef.current.alpha = 0;
+      }
+
+      if (reducedMotion) {
+        viewer.camera.setView({
+          destination: Cesium.Cartesian3.fromDegrees(
+            selectedLocation.lon,
+            selectedLocation.lat,
+            groundHeight,
+          ),
+          orientation: {
+            heading: Cesium.Math.toRadians(horizonAzimuthDeg),
+            pitch: Cesium.Math.toRadians(3),
+            roll: 0,
+          },
+        });
+        onDiveReadyRef.current();
+        return;
+      }
+
+      // Cross-fade HorizonSkyView in during the final ~300 ms of landing
+      let revealed = false;
+      const revealTimer = window.setTimeout(() => {
+        if (!revealed) {
+          revealed = true;
+          onDiveReadyRef.current();
+        }
+      }, 1250);
+
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(
+          selectedLocation.lon,
+          selectedLocation.lat,
+          groundHeight,
+        ),
+        orientation: {
+          heading: Cesium.Math.toRadians(horizonAzimuthDeg),
+          pitch: Cesium.Math.toRadians(3),
+          roll: 0,
+        },
+        duration: 1.55,
+        easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+        complete: () => {
+          window.clearTimeout(revealTimer);
+          if (!revealed) {
+            revealed = true;
+            onDiveReadyRef.current();
+          }
+        },
+        cancel: () => {
+          window.clearTimeout(revealTimer);
+        },
+      });
+
+      return () => {
+        window.clearTimeout(revealTimer);
+      };
+    }
+
+    // Returning from Horizon -> Globe: if we were fully in Horizon view, start from the current city's horizon
+    if (horizonCoveredRef.current) {
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(
+          selectedLocation.lon,
+          selectedLocation.lat,
+          groundHeight,
+        ),
+        orientation: {
+          heading: Cesium.Math.toRadians(horizonAzimuthDeg),
+          pitch: Cesium.Math.toRadians(3),
+          roll: 0,
+        },
+      });
+      viewer.render();
+    }
+
     if (overlayLayerRef.current) {
       overlayLayerRef.current.alpha = overlayOpacity;
     }
-  }, [overlayOpacity]);
+
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(
+        selectedLocation.lon,
+        selectedLocation.lat,
+        10500000,
+      ),
+      orientation: {
+        heading: 0,
+        pitch: -Cesium.Math.PI_OVER_TWO,
+        roll: 0,
+      },
+      duration: reducedMotion ? 0 : 1.45,
+      easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+    });
+  }, [
+    cameraMode,
+    selectedLocation.lat,
+    selectedLocation.lon,
+    selectedLocation.elevationMeters,
+    horizonAzimuthDeg,
+    overlayOpacity,
+  ]);
 
   // Update selected observer marker
   useEffect(() => {
@@ -337,10 +502,10 @@ export function GlobeView({
     });
   }, [selectedLocation, redLightMode]);
 
-  // Smooth fly-to when triggered (search or GPS or preset)
+  // Smooth fly-to when triggered (search or GPS or preset) — only while in globe mode
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || viewer.isDestroyed() || flyToTrigger === 0) return;
+    if (!viewer || viewer.isDestroyed() || flyToTrigger === 0 || cameraMode !== 'globe') return;
 
     viewer.camera.flyTo({
       destination: Cesium.Cartesian3.fromDegrees(
@@ -350,7 +515,7 @@ export function GlobeView({
       ),
       duration: 1.4,
     });
-  }, [flyToTrigger, selectedLocation.lat, selectedLocation.lon]);
+  }, [flyToTrigger, selectedLocation.lat, selectedLocation.lon, cameraMode]);
 
   if (webglError) {
     return (

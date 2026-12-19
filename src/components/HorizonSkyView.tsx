@@ -13,6 +13,7 @@ interface HorizonSkyViewProps {
   location: ObserverLocation;
   atmosphere?: AtmosphericConditions;
   redLightMode: boolean;
+  isVisible: boolean;
   onBackToGlobe: () => void;
 }
 
@@ -137,10 +138,21 @@ export function HorizonSkyView({
   location,
   atmosphere,
   redLightMode,
+  isVisible,
   onBackToGlobe,
 }: HorizonSkyViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [canvasTick, setCanvasTick] = useState(0);
   const { ephemeris, nearbyPlanets, trajectory } = analysis;
+
+  // Redraw crisply on viewport resize
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setCanvasTick((t) => t + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   // Determine scrubber range (minutes offset from sunset/sunrise)
   const minOffset = trajectory.length ? trajectory[0].offsetFromSunEventMin : -20;
@@ -529,6 +541,8 @@ export function HorizonSkyView({
     location.lat,
     location.lon,
     redLightMode,
+    isVisible,
+    canvasTick,
   ]);
 
   if (!ephemeris.sunsetOrSunrise || !liveGeom) {

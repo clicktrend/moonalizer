@@ -54,6 +54,7 @@ export function App() {
   const initial = useMemo(() => readInitialUrlState(), []);
 
   const [viewMode, setViewMode] = useState<ViewMode>(initial.viewMode);
+  const [horizonVisible, setHorizonVisible] = useState(initial.viewMode === 'horizon');
   const [hijriYear, setHijriYear] = useState(initial.hijriYear);
   const [hijriMonth, setHijriMonth] = useState(initial.hijriMonth);
   const [dateStr, setDateStr] = useState(initial.dateStr);
@@ -238,11 +239,25 @@ export function App() {
     analysis.ephemeris.sunsetOrSunrise,
   ]);
 
+  const handleViewModeChange = (next: ViewMode) => {
+    if (next === 'globe') {
+      // Fade out Horizon overlay immediately so the Cesium orbital pull-back is visible!
+      setHorizonVisible(false);
+    }
+    setViewMode(next);
+  };
+
+  const horizonAzimuthDeg = useMemo(() => {
+    const geom = analysis.ephemeris.atBestTime ?? analysis.ephemeris.atSunEvent;
+    if (!geom) return crescentType === 'evening' ? 270 : 90;
+    return geom.moon.azimuth;
+  }, [analysis.ephemeris.atBestTime, analysis.ephemeris.atSunEvent, crescentType]);
+
   return (
     <div className="app-shell" data-theme={redLightMode ? 'redlight' : 'observatory'}>
       <TopBar
         viewMode={viewMode}
-        onViewModeChange={setViewMode}
+        onViewModeChange={handleViewModeChange}
         hijriYear={hijriYear}
         hijriMonth={hijriMonth}
         hijriInfo={hijriInfo}
@@ -260,39 +275,47 @@ export function App() {
 
       <main className="workspace">
         <section className="viewport-pane" aria-label="Observatorium-Ansicht">
-          {viewMode === 'globe' ? (
-            <>
-              <GlobeView
-                grid={grid}
-                gridLoading={gridLoading}
-                selectedLocation={effectiveLocation}
-                onSelectLocation={(loc) => handleSelectLocation(loc, false)}
-                basemap={basemap}
-                overlayOpacity={overlayOpacity}
-                flyToTrigger={flyToTrigger}
-                globeTime={globeMoment.time}
-                redLightMode={redLightMode}
-              />
-              <LegendBar
-                criterion={criterion}
-                grid={grid}
-                globeTime={globeMoment.time}
-                globeTimeLabelDe={globeMoment.labelDe}
-                basemap={basemap}
-                onBasemapChange={setBasemap}
-                overlayOpacity={overlayOpacity}
-                onOverlayOpacityChange={setOverlayOpacity}
-              />
-            </>
-          ) : (
+          <div className="globe-layer">
+            <GlobeView
+              grid={grid}
+              gridLoading={gridLoading}
+              selectedLocation={effectiveLocation}
+              onSelectLocation={(loc) => handleSelectLocation(loc, false)}
+              basemap={basemap}
+              overlayOpacity={overlayOpacity}
+              flyToTrigger={flyToTrigger}
+              globeTime={globeMoment.time}
+              redLightMode={redLightMode}
+              cameraMode={viewMode}
+              horizonAzimuthDeg={horizonAzimuthDeg}
+              horizonCovered={horizonVisible}
+              onDiveReady={() => setHorizonVisible(true)}
+            />
+            <LegendBar
+              criterion={criterion}
+              grid={grid}
+              globeTime={globeMoment.time}
+              globeTimeLabelDe={globeMoment.labelDe}
+              basemap={basemap}
+              onBasemapChange={setBasemap}
+              overlayOpacity={overlayOpacity}
+              onOverlayOpacityChange={setOverlayOpacity}
+            />
+          </div>
+
+          <div
+            className={`horizon-overlay ${horizonVisible ? 'is-visible' : ''}`}
+            aria-hidden={!horizonVisible}
+          >
             <HorizonSkyView
               analysis={analysis}
               location={effectiveLocation}
               atmosphere={atmosphere}
               redLightMode={redLightMode}
-              onBackToGlobe={() => setViewMode('globe')}
+              isVisible={horizonVisible}
+              onBackToGlobe={() => handleViewModeChange('globe')}
             />
-          )}
+          </div>
         </section>
 
         <SightingInspector
@@ -305,7 +328,9 @@ export function App() {
           activeCriterion={criterion}
           viewMode={viewMode}
           onCriterionChange={setCriterion}
-          onToggleView={() => setViewMode((m) => (m === 'globe' ? 'horizon' : 'globe'))}
+          onToggleView={() =>
+            handleViewModeChange(viewMode === 'globe' ? 'horizon' : 'globe')
+          }
           onSelectPreset={(preset) => handleSelectLocation(preset, true)}
         />
       </main>
