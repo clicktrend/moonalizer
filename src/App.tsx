@@ -274,19 +274,12 @@ export function App() {
       <TopBar
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
-        hijriYear={hijriYear}
-        hijriMonth={hijriMonth}
-        hijriInfo={hijriInfo}
-        onHijriChange={handleHijriChange}
-        dateStr={dateStr}
-        onDateChange={setDateStr}
         criterion={criterion}
         onCriterionChange={setCriterion}
         crescentType={crescentType}
         onCrescentTypeChange={setCrescentType}
         redLightMode={redLightMode}
         onToggleRedLight={() => setRedLightMode((v) => !v)}
-        onSelectLocation={handleSelectLocation}
       />
 
       <main className="workspace">
@@ -342,6 +335,12 @@ export function App() {
 
         <SightingInspector
           location={effectiveLocation}
+          hijriYear={hijriYear}
+          hijriMonth={hijriMonth}
+          hijriInfo={hijriInfo}
+          dateStr={dateStr}
+          onHijriChange={handleHijriChange}
+          onDateChange={setDateStr}
           analysis={analysis}
           guide={guide}
           weather={weather}
@@ -353,7 +352,7 @@ export function App() {
           onToggleView={() =>
             handleViewModeChange(viewMode === 'globe' ? 'horizon' : 'globe')
           }
-          onSelectPreset={(preset) => handleSelectLocation(preset, true)}
+          onSelectLocation={handleSelectLocation}
         />
       </main>
     </div>

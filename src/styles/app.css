@@ -158,15 +158,16 @@
 }
 
 .search-input {
-  width: 152px;
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .search-dropdown {
   position: absolute;
   top: calc(100% + 4px);
+  left: 0;
   right: 0;
-  width: 312px;
-  max-width: 90vw;
   margin: 0;
   padding: 4px;
   list-style: none;
@@ -552,11 +553,47 @@
   color: var(--color-ink-muted);
 }
 
+.primary-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.input-group-label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-ink-muted);
+}
+
+.date-controls-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px minmax(116px, auto);
+  gap: 4px;
+}
+
+.date-hijri-month,
+.date-gregorian {
+  min-width: 0;
+  width: 100%;
+}
+
+.candidate-days-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
 .preset-row {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
-  margin-top: 12px;
 }
 
 .preset-btn {
@@ -568,12 +605,18 @@
   font-size: var(--text-xs);
   color: var(--color-ink-muted);
   cursor: pointer;
-  transition: color var(--dur-micro) ease, border-color var(--dur-micro) ease;
+  transition: color var(--dur-micro) ease, border-color var(--dur-micro) ease, background-color var(--dur-micro) ease;
 }
 
 .preset-btn:hover {
   color: var(--color-ink);
   border-color: var(--color-border-strong);
+}
+
+.preset-btn.is-active {
+  background-color: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }
 
 /* Verdict & Probability */
@@ -885,8 +928,8 @@
   }
 
   .viewport-pane {
-    height: 68dvh;
-    min-height: 440px;
+    height: 54dvh;
+    min-height: 360px;
   }
 
   .globe-hud-toolbar {

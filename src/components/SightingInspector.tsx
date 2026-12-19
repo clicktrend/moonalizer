@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { FormEvent, useState } from 'react';
 import {
   CriterionId,
   LaypersonGuide,
@@ -8,9 +8,16 @@ import {
 } from '../core/types';
 import { CRITERIA } from '../core/criteria';
 import { formatLocalTime } from '../core/guide';
+import { HIJRI_MONTHS, HijriMonthInfo } from '../core/hijri';
 
 interface SightingInspectorProps {
   location: ObserverLocation;
+  hijriYear: number;
+  hijriMonth: number;
+  hijriInfo: HijriMonthInfo;
+  dateStr: string;
+  onHijriChange: (year: number, month: number) => void;
+  onDateChange: (dateStr: string) => void;
   analysis: SightingAnalysis;
   guide: LaypersonGuide;
   weather: WeatherForecast | null;
@@ -20,7 +27,13 @@ interface SightingInspectorProps {
   viewMode: 'globe' | 'horizon';
   onCriterionChange: (c: CriterionId) => void;
   onToggleView: () => void;
-  onSelectPreset: (loc: ObserverLocation) => void;
+  onSelectLocation: (loc: ObserverLocation, flyTo?: boolean) => void;
+}
+
+interface NominatimHit {
+  display_name: string;
+  lat: string;
+  lon: string;
 }
 
 const PRESET_LOCATIONS: ObserverLocation[] = [
@@ -33,6 +46,12 @@ const PRESET_LOCATIONS: ObserverLocation[] = [
 
 export function SightingInspector({
   location,
+  hijriYear,
+  hijriMonth,
+  hijriInfo,
+  dateStr,
+  onHijriChange,
+  onDateChange,
   analysis,
   guide,
   weather,
@@ -42,17 +61,77 @@ export function SightingInspector({
   viewMode,
   onCriterionChange,
   onToggleView,
-  onSelectPreset,
+  onSelectLocation,
 }: SightingInspectorProps) {
   const [showExpert, setShowExpert] = useState(false);
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [results, setResults] = useState<NominatimHit[]>([]);
+  const [locating, setLocating] = useState(false);
+
   const { ephemeris, evaluation, allCriteria } = analysis;
   const geom = ephemeris.atBestTime ?? ephemeris.atSunEvent;
 
   const coordStr = `${Math.abs(location.lat).toFixed(3)}° ${location.lat >= 0 ? 'N' : 'S'}, ${Math.abs(location.lon).toFixed(3)}° ${location.lon >= 0 ? 'O' : 'W'}`;
   const elevationDisplay = weather?.elevationMeters ?? location.elevationMeters ?? 0;
 
+  const handleSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    setSearching(true);
+    setSearchError(null);
+
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(trimmed)}`;
+      const res = await fetch(url, {
+        headers: { 'Accept-Language': 'de,en' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: NominatimHit[] = await res.json();
+      setResults(data);
+      if (data.length === 0) {
+        setSearchError('Kein Ort gefunden.');
+      }
+    } catch {
+      setSearchError('Ortssuche derzeit nicht erreichbar.');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleLocate = () => {
+    if (!navigator.geolocation) {
+      setSearchError('Browser unterstützt keine Standortabfrage.');
+      return;
+    }
+    setLocating(true);
+    setSearchError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        onSelectLocation(
+          {
+            lat: Number(pos.coords.latitude.toFixed(4)),
+            lon: Number(pos.coords.longitude.toFixed(4)),
+            elevationMeters: pos.coords.altitude ? Math.round(pos.coords.altitude) : 0,
+            name: 'Mein Standort',
+          },
+          true,
+        );
+      },
+      () => {
+        setLocating(false);
+        setSearchError('Standortfreigabe abgelehnt (auf iOS nur über HTTPS verfügbar).');
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
+
   return (
-    <aside className="inspector" aria-label="Standort-Analyse">
+    <aside className="inspector" aria-label="Standort, Datum und Analyse">
+      {/* Primary Input Section: Location + Date unified and always visible */}
       <div className="inspector-section inspector-head">
         <div className="inspector-title-row">
           <div>
@@ -66,17 +145,140 @@ export function SightingInspector({
           </button>
         </div>
 
-        <div className="preset-row" aria-label="Schnellwahl-Standorte">
-          {PRESET_LOCATIONS.map((p) => (
-            <button
-              key={p.name}
-              type="button"
-              className="preset-btn"
-              onClick={() => onSelectPreset(p)}
-            >
-              {p.name}
-            </button>
-          ))}
+        <div className="primary-inputs">
+          <div className="input-group">
+            <span className="input-group-label">Ort</span>
+            <div className="search-wrap">
+              <form className="search-form" onSubmit={handleSearch}>
+                <input
+                  type="search"
+                  className="ctrl-input search-input"
+                  placeholder="Stadt suchen (z. B. Köln, Mekka) …"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="Ort suchen"
+                />
+                <button type="submit" className="btn-secondary" disabled={searching}>
+                  {searching ? '…' : 'Suchen'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleLocate}
+                  disabled={locating}
+                  title="Aktuellen GPS-Standort verwenden"
+                >
+                  {locating ? '…' : 'GPS'}
+                </button>
+              </form>
+
+              {searchError && (
+                <div className="search-dropdown search-error" role="alert">
+                  {searchError}
+                </div>
+              )}
+
+              {results.length > 0 && (
+                <ul className="search-dropdown" role="listbox">
+                  {results.map((hit) => (
+                    <li key={`${hit.lat}-${hit.lon}`}>
+                      <button
+                        type="button"
+                        className="search-hit"
+                        onClick={() => {
+                          const shortName = hit.display_name.split(',')[0];
+                          onSelectLocation(
+                            {
+                              lat: Number(Number(hit.lat).toFixed(4)),
+                              lon: Number(Number(hit.lon).toFixed(4)),
+                              name: shortName,
+                            },
+                            true,
+                          );
+                          setQuery(shortName);
+                          setResults([]);
+                        }}
+                      >
+                        {hit.display_name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="preset-row" aria-label="Schnellwahl-Standorte">
+              {PRESET_LOCATIONS.map((p) => (
+                <button
+                  key={p.name}
+                  type="button"
+                  className={`preset-btn ${location.name === p.name ? 'is-active' : ''}`}
+                  onClick={() => onSelectLocation(p, true)}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="input-group">
+            <span className="input-group-label">Datum &amp; Hijri-Monat</span>
+            <div className="date-controls-row">
+              <select
+                aria-label="Hijri-Monat"
+                className="ctrl-select date-hijri-month"
+                value={hijriMonth}
+                onChange={(e) => onHijriChange(hijriYear, Number(e.target.value))}
+              >
+                {HIJRI_MONTHS.map((name, idx) => (
+                  <option key={name} value={idx + 1}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                aria-label="Hijri-Jahr"
+                type="number"
+                className="ctrl-input ctrl-year mono-num"
+                min={1360}
+                max={1500}
+                value={hijriYear}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (val >= 1360 && val <= 1500) {
+                    onHijriChange(val, hijriMonth);
+                  }
+                }}
+              />
+
+              <input
+                aria-label="Gregorianisches Datum"
+                type="date"
+                className="ctrl-input date-gregorian mono-num"
+                value={dateStr}
+                min="1940-01-01"
+                max="2099-12-31"
+                onChange={(e) => {
+                  if (e.target.value) onDateChange(e.target.value);
+                }}
+              />
+            </div>
+
+            <div className="candidate-days-row" role="group" aria-label="Sichtungsabende rund um Konjunktion">
+              {hijriInfo.candidateDates.map((d, idx) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`day-btn mono-num ${dateStr === d ? 'is-active' : ''}`}
+                  onClick={() => onDateChange(d)}
+                  title={`Sichtungsabend ${idx + 1}: ${d}`}
+                >
+                  Abend {idx + 1} · {d.slice(8, 10)}.{d.slice(5, 7)}.
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
