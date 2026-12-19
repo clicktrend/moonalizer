@@ -7,6 +7,7 @@ import {
   SightingAnalysis,
 } from '../core/types';
 import { computeCelestialGeometry } from '../core/ephemeris';
+import { evaluateInstantCriteria } from '../core/criteria';
 import { azimuthToCompassDe, formatLocalTime } from '../core/guide';
 
 interface HorizonSkyViewProps {
@@ -155,6 +156,7 @@ export function HorizonSkyView({
   const [showGrid, setShowGrid] = useState(true);
   const [showBinoculars, setShowBinoculars] = useState(true);
   const [showCalibration, setShowCalibration] = useState(true);
+  const [showCriteriaHud, setShowCriteriaHud] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
 
   // Reset scrubber to exact sunset/sunrise (0 min) when location, date, or view opens
@@ -199,26 +201,36 @@ export function HorizonSkyView({
     }
   }, [isVisible, liveGeom, onScrubTimeChange]);
 
+  // Live instant criteria evaluation at the exact scrubbed minute
+  const instantCriteria = useMemo(
+    () => (liveGeom ? evaluateInstantCriteria(liveGeom, ephemeris) : null),
+    [liveGeom, ephemeris],
+  );
+
   // Keep latest render parameters in a ref so Cesium's 60fps postRender draws with zero React lag
   const drawStateRef = useRef({
     liveGeom,
+    instantCriteria,
     ephemeris,
     nearbyPlanets,
     trajectory,
     showGrid,
     showBinoculars,
     showCalibration,
+    showCriteriaHud,
     redLightMode,
     horizonCenterAzDeg,
   });
   drawStateRef.current = {
     liveGeom,
+    instantCriteria,
     ephemeris,
     nearbyPlanets,
     trajectory,
     showGrid,
     showBinoculars,
     showCalibration,
+    showCriteriaHud,
     redLightMode,
     horizonCenterAzDeg,
   };
@@ -227,12 +239,14 @@ export function HorizonSkyView({
     const canvas = canvasRef.current;
     const {
       liveGeom: geom,
+      instantCriteria: criteriaHud,
       ephemeris: eph,
       nearbyPlanets: planets,
       trajectory: traj,
       showGrid: gridOn,
       showBinoculars: binoOn,
       showCalibration: calOn,
+      showCriteriaHud: criteriaOn,
       redLightMode: redLight,
       horizonCenterAzDeg: centerAz,
     } = drawStateRef.current;
@@ -534,6 +548,94 @@ export function HorizonSkyView({
           redLight,
         );
       }
+
+      // 6b. Compact Live Criteria Comparison HUD floating directly above the Moon
+      if (criteriaOn && criteriaHud) {
+        const binoOffset = binoOn ? 2.5 * pxPerDeg + 14 : 26;
+        const boxW = 268;
+        const rowH = 17;
+        const headerH = 22;
+        const padX = 10;
+        const padY = 8;
+        const boxH = padY * 2 + headerH + criteriaHud.rows.length * rowH + 4;
+
+        // Position centered above Moon, clamped safely inside canvas avoiding top HUD & optics loupe
+        let boxX = moonPt.x - boxW / 2;
+        let boxY = moonPt.y - binoOffset - boxH;
+        boxX = clamp(boxX, 14, Math.max(14, w - boxW - 148));
+        boxY = clamp(boxY, 68, Math.max(68, h - boxH - 96));
+
+        ctx.save();
+
+        // Subtle leader line connecting box bottom to Moon / binoculars top
+        const anchorY = boxY + boxH;
+        const targetY = moonPt.y - (binoOn ? 2.5 * pxPerDeg : 12);
+        if (targetY > anchorY + 2 && targetY - anchorY < 160) {
+          ctx.strokeStyle = redLight
+            ? 'rgba(255, 110, 90, 0.45)'
+            : 'rgba(186, 206, 236, 0.42)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(clamp(moonPt.x, boxX + 16, boxX + boxW - 16), anchorY);
+          ctx.lineTo(moonPt.x, targetY);
+          ctx.stroke();
+        }
+
+        // Translucent observatory glass card
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+        ctx.fillStyle = redLight ? 'rgba(18, 4, 4, 0.88)' : 'rgba(7, 12, 24, 0.84)';
+        ctx.fill();
+        ctx.strokeStyle = redLight
+          ? 'rgba(255, 100, 82, 0.42)'
+          : 'rgba(186, 206, 236, 0.32)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Live sky status / blocker headline
+        ctx.font = '600 11px "Space Grotesk", sans-serif';
+        ctx.fillStyle = redLight ? '#ffb3a6' : criteriaHud.headlineColorHex;
+        ctx.textAlign = 'left';
+        ctx.fillText(criteriaHud.headlineDe, boxX + padX, boxY + padY + 12);
+
+        // Thin divider
+        const divY = boxY + padY + headerH - 2;
+        ctx.strokeStyle = redLight
+          ? 'rgba(255, 100, 82, 0.2)'
+          : 'rgba(186, 206, 236, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(boxX + padX, divY);
+        ctx.lineTo(boxX + boxW - padX, divY);
+        ctx.stroke();
+
+        // Compact 4-criteria summary rows
+        criteriaHud.rows.forEach((row, idx) => {
+          const ry = divY + 14 + idx * rowH;
+
+          // Color swatch bar (3x10 px)
+          ctx.fillStyle = redLight ? '#ff7c68' : row.colorHex;
+          ctx.fillRect(boxX + padX, ry - 8, 3, 10);
+
+          // Criterion name
+          ctx.font = '500 11px "Space Grotesk", sans-serif';
+          ctx.fillStyle = redLight ? '#ffb3a6' : '#eef3fa';
+          ctx.textAlign = 'left';
+          ctx.fillText(row.name, boxX + padX + 8, ry);
+
+          // Compact status
+          ctx.font = '400 10.5px "Space Grotesk", sans-serif';
+          ctx.fillStyle = redLight ? '#d88578' : '#b8c8df';
+          ctx.fillText(row.statusDe, boxX + padX + 58, ry);
+
+          // Live score / threshold on right in tabular mono
+          ctx.font = '400 10.5px "IBM Plex Mono", monospace';
+          ctx.fillStyle = redLight ? '#ffa899' : '#9eb0c9';
+          ctx.textAlign = 'right';
+          ctx.fillText(row.valueText, boxX + boxW - padX, ry);
+        });
+
+        ctx.restore();
+      }
     }
 
     // 7. Optics Loupe (top-right magnified crescent inset showing true horn tilt)
@@ -595,9 +697,11 @@ export function HorizonSkyView({
     cesiumViewer,
     renderHudFrame,
     liveGeom,
+    instantCriteria,
     showGrid,
     showBinoculars,
     showCalibration,
+    showCriteriaHud,
     redLightMode,
   ]);
 
@@ -649,6 +753,14 @@ export function HorizonSkyView({
             onClick={() => setShowCalibration((v) => !v)}
           >
             Sonnen-Kalibrierung
+          </button>
+          <button
+            type="button"
+            className={`chip-toggle ${showCriteriaHud ? 'is-active' : ''}`}
+            onClick={() => setShowCriteriaHud((v) => !v)}
+            title="Live-Kriterien-Vergleich direkt über dem Mond ein-/ausblenden"
+          >
+            Kriterien
           </button>
           <a
             className="chip-toggle"

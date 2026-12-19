@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getHijriMonthConjunction } from '../src/core/hijri';
-import { analyzeLocation } from '../src/core/criteria';
+import { analyzeLocation, evaluateInstantCriteria } from '../src/core/criteria';
 import { computeVisibilityGrid } from '../src/core/grid';
 import { computeSkyTransparency } from '../src/core/weather';
 import { buildLaypersonGuide } from '../src/core/guide';
@@ -157,5 +157,25 @@ describe('Moonalizer Core Astronomy Engine', () => {
     // At sunset, geometric sun center is ~-0.83° (refraction + solar radius)
     expect(altDeg).toBeGreaterThan(-1.5);
     expect(altDeg).toBeLessThan(0.5);
+  });
+
+  it('flags pre-sunset daylight and below-horizon blockers in live instant criteria HUD', () => {
+    const mecca = { lat: 21.4225, lon: 39.8262, elevationMeters: 277 };
+    const analysis = analyzeLocation('2026-12-10', mecca, 'odeh');
+    const sunset = analysis.ephemeris.sunsetOrSunrise!;
+    const observer = new Astronomy.Observer(mecca.lat, mecca.lon, mecca.elevationMeters);
+
+    // 10 minutes BEFORE sunset: Sun is still up -> must report daytime blocker
+    const preGeom = computeCelestialGeometry(new Date(sunset.getTime() - 10 * 60000), observer);
+    const preHud = evaluateInstantCriteria(preGeom, analysis.ephemeris);
+    expect(preHud.blocked).toBe(true);
+    expect(preHud.headlineDe).toContain('Sonne noch oben');
+    expect(preHud.rows.every((r) => r.statusDe === 'Taghimmel')).toBe(true);
+
+    // At Best Time (~28 min after sunset): twilight active -> unblocked with Odeh A
+    const bestGeom = computeCelestialGeometry(analysis.ephemeris.bestTime!, observer);
+    const bestHud = evaluateInstantCriteria(bestGeom, analysis.ephemeris);
+    expect(bestHud.blocked).toBe(false);
+    expect(bestHud.rows.find((r) => r.id === 'odeh')?.statusDe).toBe('Bloßes Auge');
   });
 });
