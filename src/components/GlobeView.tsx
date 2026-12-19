@@ -11,6 +11,104 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
 /**
+ * Computes a unit `up` vector strictly orthogonal to `direction`, closest to `desiredUp`.
+ */
+function orthonormalUp(
+  direction: Cesium.Cartesian3,
+  desiredUp: Cesium.Cartesian3,
+): Cesium.Cartesian3 {
+  const dir = Cesium.Cartesian3.normalize(direction, new Cesium.Cartesian3());
+  const dot = Cesium.Cartesian3.dot(desiredUp, dir);
+  const proj = Cesium.Cartesian3.multiplyByScalar(dir, dot, new Cesium.Cartesian3());
+  const perp = Cesium.Cartesian3.subtract(desiredUp, proj, new Cesium.Cartesian3());
+  if (Cesium.Cartesian3.magnitudeSquared(perp) < 1e-6) {
+    const fallback = Cesium.Cartesian3.cross(dir, Cesium.Cartesian3.UNIT_X, new Cesium.Cartesian3());
+    return Cesium.Cartesian3.normalize(fallback, fallback);
+  }
+  return Cesium.Cartesian3.normalize(perp, perp);
+}
+
+/**
+ * Computes the orbital limb vantage point where the selected city lies directly on Earth's silhouette
+ * with the real Sun glowing right behind it on the horizon.
+ */
+function computeLimbPose(
+  lat: number,
+  lon: number,
+  sunTime: Date,
+  alignHorizonFlat: boolean,
+): { destination: Cesium.Cartesian3; direction: Cesium.Cartesian3; up: Cesium.Cartesian3 } {
+  const cityPos = Cesium.Cartesian3.fromDegrees(lon, lat, 0);
+  const cityUp = Cesium.Cartesian3.normalize(cityPos, new Cesium.Cartesian3());
+
+  const sub = getSubsolarPoint(sunTime);
+  const sunVec = Cesium.Cartesian3.normalize(
+    Cesium.Cartesian3.fromDegrees(sub.lon, sub.lat, 0),
+    new Cesium.Cartesian3(),
+  );
+
+  // Horizontal tangent vector at the city pointing strictly toward the Sun's azimuth
+  // (guarantees the camera never dips below Earth's surface even after sunset at Best Time)
+  const sunDotUp = Cesium.Cartesian3.dot(sunVec, cityUp);
+  const sunProj = Cesium.Cartesian3.multiplyByScalar(cityUp, sunDotUp, new Cesium.Cartesian3());
+  const sunTangent = Cesium.Cartesian3.subtract(sunVec, sunProj, new Cesium.Cartesian3());
+  if (Cesium.Cartesian3.magnitudeSquared(sunTangent) < 1e-6) {
+    // Edge case: Sun directly at zenith/nadir -> fall back to West tangent
+    const west = Cesium.Cartesian3.cross(cityUp, Cesium.Cartesian3.UNIT_Z, new Cesium.Cartesian3());
+    Cesium.Cartesian3.normalize(west, sunTangent);
+  } else {
+    Cesium.Cartesian3.normalize(sunTangent, sunTangent);
+  }
+
+  // Stand 22,500 km behind the city opposite the Sun, lifted slightly so the Sun peeks over the limb
+  const backOffset = Cesium.Cartesian3.multiplyByScalar(
+    sunTangent,
+    -22500000,
+    new Cesium.Cartesian3(),
+  );
+  const liftOffset = Cesium.Cartesian3.multiplyByScalar(
+    cityUp,
+    420000,
+    new Cesium.Cartesian3(),
+  );
+  const destination = Cesium.Cartesian3.add(
+    Cesium.Cartesian3.add(cityPos, backOffset, new Cesium.Cartesian3()),
+    liftOffset,
+    new Cesium.Cartesian3(),
+  );
+
+  // Aim at Earth's center so the whole planet frames nicely with city + Sun right on the edge
+  const direction = Cesium.Cartesian3.normalize(
+    Cesium.Cartesian3.negate(destination, new Cesium.Cartesian3()),
+    new Cesium.Cartesian3(),
+  );
+
+  // Frame 3: Earth North-up (city + Sun on upper-left/right limb);
+  // Frame 4: City Zenith-up (city + Sun rolled to 12 o'clock, Earth's horizon flat!)
+  const desiredUp = alignHorizonFlat ? cityUp : Cesium.Cartesian3.UNIT_Z;
+  const up = orthonormalUp(direction, desiredUp);
+
+  return { destination, direction, up };
+}
+
+function flyToStep(
+  viewer: Cesium.Viewer,
+  options: Parameters<Cesium.Camera['flyTo']>[0],
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (viewer.isDestroyed()) {
+      resolve(false);
+      return;
+    }
+    viewer.camera.flyTo({
+      ...options,
+      complete: () => resolve(true),
+      cancel: () => resolve(false),
+    });
+  });
+}
+
+/**
  * Renders a translucent day/twilight/night terminator mask + crisp sunset line
  * so the night side stays clearly readable without turning pitch black.
  */
@@ -122,6 +220,21 @@ export function GlobeView({
   const prevCameraModeRef = useRef<'globe' | 'horizon'>(cameraMode);
   const horizonCoveredRef = useRef(horizonCovered);
   horizonCoveredRef.current = horizonCovered;
+  const flightTokenRef = useRef(0);
+  const latestRef = useRef({
+    selectedLocation,
+    horizonAzimuthDeg,
+    overlayOpacity,
+    globeTime,
+    grid,
+  });
+  latestRef.current = {
+    selectedLocation,
+    horizonAzimuthDeg,
+    overlayOpacity,
+    globeTime,
+    grid,
+  };
   const onSelectRef = useRef(onSelectLocation);
   onSelectRef.current = onSelectLocation;
   const onDiveReadyRef = useRef(onDiveReady);
@@ -342,7 +455,9 @@ export function GlobeView({
     viewer.render();
   }, [horizonCovered]);
 
-  // Cinematic orbital dive (Globe -> Horizon) and orbital pull-back (Horizon -> Globe)
+  // Choreographed 4-stage transition:
+  // Globe -> Horizon: (1) Pull back -> (2) Orbit to Sun-limb -> (3) Roll horizon to 12 o'clock -> (4) Dive & cross-fade
+  // Horizon -> Globe: (1) Pull back to 12 o'clock limb -> (2) Roll & orbit back over city (North-up)
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -351,27 +466,32 @@ export function GlobeView({
     prevCameraModeRef.current = cameraMode;
     if (prevMode === cameraMode) return;
 
+    const token = ++flightTokenRef.current;
+    const isActive = () => flightTokenRef.current === token && !viewer.isDestroyed();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     viewer.useDefaultRenderLoop = true;
     viewer.camera.cancelFlight();
 
-    const groundHeight = Math.max(800, (selectedLocation.elevationMeters ?? 0) + 600);
+    const {
+      selectedLocation: loc,
+      horizonAzimuthDeg: azDeg,
+      overlayOpacity: opacity,
+      globeTime: gTime,
+      grid: currentGrid,
+    } = latestRef.current;
+
+    const groundHeight = Math.max(800, (loc.elevationMeters ?? 0) + 600);
+    const sunTime =
+      gTime ?? (currentGrid ? new Date(`${currentGrid.dateStr}T17:30:00Z`) : new Date());
 
     if (cameraMode === 'horizon') {
-      // Hide contour overlay during atmospheric descent so the real Earth & horizon shine
-      if (overlayLayerRef.current) {
-        overlayLayerRef.current.alpha = 0;
-      }
-
       if (reducedMotion) {
+        if (overlayLayerRef.current) overlayLayerRef.current.alpha = 0;
         viewer.camera.setView({
-          destination: Cesium.Cartesian3.fromDegrees(
-            selectedLocation.lon,
-            selectedLocation.lat,
-            groundHeight,
-          ),
+          destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
           orientation: {
-            heading: Cesium.Math.toRadians(horizonAzimuthDeg),
+            heading: Cesium.Math.toRadians(azDeg),
             pitch: Cesium.Math.toRadians(3),
             roll: 0,
           },
@@ -380,55 +500,93 @@ export function GlobeView({
         return;
       }
 
-      // Cross-fade HorizonSkyView in during the final ~300 ms of landing
-      let revealed = false;
-      const revealTimer = window.setTimeout(() => {
-        if (!revealed) {
-          revealed = true;
-          onDiveReadyRef.current();
-        }
-      }, 1250);
+      let revealTimer: number | null = null;
 
-      viewer.camera.flyTo({
-        destination: Cesium.Cartesian3.fromDegrees(
-          selectedLocation.lon,
-          selectedLocation.lat,
-          groundHeight,
-        ),
-        orientation: {
-          heading: Cesium.Math.toRadians(horizonAzimuthDeg),
-          pitch: Cesium.Math.toRadians(3),
-          roll: 0,
-        },
-        duration: 1.55,
-        easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
-        complete: () => {
-          window.clearTimeout(revealTimer);
-          if (!revealed) {
+      (async () => {
+        // Stage 1: Pull back to full-globe framing if currently zoomed in close
+        const camHeight = viewer.camera.positionCartographic?.height ?? 0;
+        if (camHeight < 13500000) {
+          const ok1 = await flyToStep(viewer, {
+            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, 16500000),
+            orientation: {
+              heading: 0,
+              pitch: -Cesium.Math.PI_OVER_TWO,
+              roll: 0,
+            },
+            duration: 0.45,
+            easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
+          });
+          if (!ok1 || !isActive()) return;
+        }
+
+        // Stage 2: Orbit around Earth so the city moves onto the limb with the real Sun glowing behind it
+        const limbNorthUp = computeLimbPose(loc.lat, loc.lon, sunTime, false);
+        const ok2 = await flyToStep(viewer, {
+          destination: limbNorthUp.destination,
+          orientation: {
+            direction: limbNorthUp.direction,
+            up: limbNorthUp.up,
+          },
+          duration: 0.95,
+          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+        });
+        if (!ok2 || !isActive()) return;
+
+        // Stage 3: Roll the globe so the city + glowing Sun rise to 12 o'clock (horizon flat!)
+        const limbHorizonFlat = computeLimbPose(loc.lat, loc.lon, sunTime, true);
+        const ok3 = await flyToStep(viewer, {
+          destination: limbHorizonFlat.destination,
+          orientation: {
+            direction: limbHorizonFlat.direction,
+            up: limbHorizonFlat.up,
+          },
+          duration: 0.85,
+          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+        });
+        if (!ok3 || !isActive()) return;
+
+        // Fade out visibility overlay as we dive down into the atmosphere
+        if (overlayLayerRef.current) {
+          overlayLayerRef.current.alpha = 0;
+        }
+
+        // Stage 4: Zoom straight into the city at 12 o'clock and cross-fade into HorizonSkyView
+        let revealed = false;
+        revealTimer = window.setTimeout(() => {
+          if (isActive() && !revealed) {
             revealed = true;
             onDiveReadyRef.current();
           }
-        },
-        cancel: () => {
-          window.clearTimeout(revealTimer);
-        },
-      });
+        }, 720);
+
+        const ok4 = await flyToStep(viewer, {
+          destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
+          orientation: {
+            heading: Cesium.Math.toRadians(azDeg),
+            pitch: Cesium.Math.toRadians(-1.5),
+            roll: 0,
+          },
+          duration: 1.1,
+          easingFunction: Cesium.EasingFunction.QUADRATIC_IN_OUT,
+        });
+        if (revealTimer !== null) window.clearTimeout(revealTimer);
+        if (ok4 && isActive() && !revealed) {
+          revealed = true;
+          onDiveReadyRef.current();
+        }
+      })();
 
       return () => {
-        window.clearTimeout(revealTimer);
+        if (revealTimer !== null) window.clearTimeout(revealTimer);
       };
     }
 
-    // Returning from Horizon -> Globe: if we were fully in Horizon view, start from the current city's horizon
+    // Returning from Horizon -> Globe:
     if (horizonCoveredRef.current) {
       viewer.camera.setView({
-        destination: Cesium.Cartesian3.fromDegrees(
-          selectedLocation.lon,
-          selectedLocation.lat,
-          groundHeight,
-        ),
+        destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
         orientation: {
-          heading: Cesium.Math.toRadians(horizonAzimuthDeg),
+          heading: Cesium.Math.toRadians(azDeg),
           pitch: Cesium.Math.toRadians(3),
           roll: 0,
         },
@@ -436,32 +594,51 @@ export function GlobeView({
       viewer.render();
     }
 
-    if (overlayLayerRef.current) {
-      overlayLayerRef.current.alpha = overlayOpacity;
+    if (reducedMotion) {
+      if (overlayLayerRef.current) overlayLayerRef.current.alpha = opacity;
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, 10500000),
+        orientation: {
+          heading: 0,
+          pitch: -Cesium.Math.PI_OVER_TWO,
+          roll: 0,
+        },
+      });
+      return;
     }
 
-    viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(
-        selectedLocation.lon,
-        selectedLocation.lat,
-        10500000,
-      ),
-      orientation: {
-        heading: 0,
-        pitch: -Cesium.Math.PI_OVER_TWO,
-        roll: 0,
-      },
-      duration: reducedMotion ? 0 : 1.45,
-      easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
-    });
-  }, [
-    cameraMode,
-    selectedLocation.lat,
-    selectedLocation.lon,
-    selectedLocation.elevationMeters,
-    horizonAzimuthDeg,
-    overlayOpacity,
-  ]);
+    (async () => {
+      // Reverse Stage 1: Pull straight back from the horizon to the 12-o'clock Sun-limb view
+      const limbHorizonFlat = computeLimbPose(loc.lat, loc.lon, sunTime, true);
+      const okBack1 = await flyToStep(viewer, {
+        destination: limbHorizonFlat.destination,
+        orientation: {
+          direction: limbHorizonFlat.direction,
+          up: limbHorizonFlat.up,
+        },
+        duration: 0.95,
+        easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+      });
+      if (!okBack1 || !isActive()) return;
+
+      // Restore visibility contours once back in orbit
+      if (overlayLayerRef.current) {
+        overlayLayerRef.current.alpha = opacity;
+      }
+
+      // Reverse Stage 2: Roll & orbit smoothly back over the city (North-up)
+      await flyToStep(viewer, {
+        destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, 9500000),
+        orientation: {
+          heading: 0,
+          pitch: -Cesium.Math.PI_OVER_TWO,
+          roll: 0,
+        },
+        duration: 1.15,
+        easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+      });
+    })();
+  }, [cameraMode]);
 
   // Update selected observer marker
   useEffect(() => {
@@ -535,9 +712,11 @@ export function GlobeView({
           Berechne globale Sichtbarkeitskonturen …
         </div>
       )}
-      <div className="globe-hint">
-        Klicke auf einen beliebigen Punkt der Erde für Standort-Analyse &amp; Horizont-Ansicht
-      </div>
+      {cameraMode === 'globe' && (
+        <div className="globe-hint">
+          Klicke auf einen beliebigen Punkt der Erde für Standort-Analyse &amp; Horizont-Ansicht
+        </div>
+      )}
     </div>
   );
 }
