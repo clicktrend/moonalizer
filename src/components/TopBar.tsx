@@ -51,6 +51,7 @@ export function TopBar({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [results, setResults] = useState<NominatimHit[]>([]);
   const [locating, setLocating] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
@@ -107,25 +108,59 @@ export function TopBar({
 
   return (
     <header className="topbar">
-      <div className="topbar-brand">
-        <svg
-          className="brand-mark"
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M15.8 3.6a8.6 8.6 0 1 0 4.6 15.2A7.2 7.2 0 0 1 15.8 3.6Z"
-            fill="currentColor"
-          />
-        </svg>
-        <span className="brand-name">Moonalizer</span>
+      <div className="topbar-head">
+        <div className="topbar-brand">
+          <svg
+            className="brand-mark"
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M15.8 3.6a8.6 8.6 0 1 0 4.6 15.2A7.2 7.2 0 0 1 15.8 3.6Z"
+              fill="currentColor"
+            />
+          </svg>
+          <span className="brand-name">Moonalizer</span>
+        </div>
+
+        <div className="topbar-mobile-actions">
+          <div className="segmented-group" role="tablist" aria-label="Ansichtsmodus">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'globe'}
+              className={`seg-btn ${viewMode === 'globe' ? 'is-active' : ''}`}
+              onClick={() => onViewModeChange('globe')}
+            >
+              Globus
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'horizon'}
+              className={`seg-btn ${viewMode === 'horizon' ? 'is-active' : ''}`}
+              onClick={() => onViewModeChange('horizon')}
+            >
+              Horizont
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={`chip-toggle mobile-menu-btn ${mobileMenuOpen ? 'is-active' : ''}`}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((v) => !v)}
+          >
+            {mobileMenuOpen ? 'Schließen' : 'Filter'}
+          </button>
+        </div>
       </div>
 
-      <div className="topbar-controls">
-        <div className="segmented-group" role="tablist" aria-label="Ansichtsmodus">
+      <div className={`topbar-controls ${mobileMenuOpen ? 'is-open' : ''}`}>
+        <div className="segmented-group desktop-mode-tabs" role="tablist" aria-label="Ansichtsmodus">
           <button
             type="button"
             role="tab"

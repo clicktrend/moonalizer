@@ -270,6 +270,7 @@ export function HorizonSkyView({
 
     const w = rect.width;
     const h = rect.height;
+    const isCompact = w < 560;
     ctx.clearRect(0, 0, w, h);
 
     // Use live Cesium camera projection when available (pixel-locked to real 3D horizon & Sun!)
@@ -475,7 +476,7 @@ export function HorizonSkyView({
     }
 
     // 4. Sun marker (only once Cesium's real Sun has dropped fully below the horizon)
-    if (sunPt && geom.sun.altitude < -1.4) {
+    if (sunPt && geom.sun.altitude < -1.8) {
       ctx.save();
       ctx.strokeStyle = redLight ? 'rgba(255, 120, 100, 0.75)' : 'rgba(255, 206, 115, 0.78)';
       ctx.lineWidth = 1.4;
@@ -551,19 +552,22 @@ export function HorizonSkyView({
 
       // 6b. Compact Live Criteria Comparison HUD floating directly above the Moon
       if (criteriaOn && criteriaHud) {
-        const binoOffset = binoOn ? 2.5 * pxPerDeg + 14 : 26;
-        const boxW = 268;
-        const rowH = 17;
-        const headerH = 22;
-        const padX = 10;
-        const padY = 8;
+        const binoOffset = binoOn ? 2.5 * pxPerDeg + 12 : 24;
+        const boxW = isCompact ? Math.min(224, w - 112) : 268;
+        const rowH = isCompact ? 15 : 17;
+        const headerH = isCompact ? 20 : 22;
+        const padX = isCompact ? 8 : 10;
+        const padY = isCompact ? 6 : 8;
         const boxH = padY * 2 + headerH + criteriaHud.rows.length * rowH + 4;
+        const topSafeY = isCompact ? 56 : 68;
+        const rightSafeX = isCompact ? 104 : 148;
+        const bottomSafeY = isCompact ? 112 : 96;
 
         // Position centered above Moon, clamped safely inside canvas avoiding top HUD & optics loupe
         let boxX = moonPt.x - boxW / 2;
         let boxY = moonPt.y - binoOffset - boxH;
-        boxX = clamp(boxX, 14, Math.max(14, w - boxW - 148));
-        boxY = clamp(boxY, 68, Math.max(68, h - boxH - 96));
+        boxX = clamp(boxX, 10, Math.max(10, w - boxW - rightSafeX));
+        boxY = clamp(boxY, topSafeY, Math.max(topSafeY, h - boxH - bottomSafeY));
 
         ctx.save();
 
@@ -593,10 +597,12 @@ export function HorizonSkyView({
         ctx.stroke();
 
         // Live sky status / blocker headline
-        ctx.font = '600 11px "Space Grotesk", sans-serif';
+        ctx.font = isCompact
+          ? '600 10px "Space Grotesk", sans-serif'
+          : '600 11px "Space Grotesk", sans-serif';
         ctx.fillStyle = redLight ? '#ffb3a6' : criteriaHud.headlineColorHex;
         ctx.textAlign = 'left';
-        ctx.fillText(criteriaHud.headlineDe, boxX + padX, boxY + padY + 12);
+        ctx.fillText(criteriaHud.headlineDe, boxX + padX, boxY + padY + 11);
 
         // Thin divider
         const divY = boxY + padY + headerH - 2;
@@ -610,25 +616,34 @@ export function HorizonSkyView({
 
         // Compact 4-criteria summary rows
         criteriaHud.rows.forEach((row, idx) => {
-          const ry = divY + 14 + idx * rowH;
+          const ry = divY + (isCompact ? 12 : 14) + idx * rowH;
 
-          // Color swatch bar (3x10 px)
+          // Color swatch bar (3x9 px)
           ctx.fillStyle = redLight ? '#ff7c68' : row.colorHex;
-          ctx.fillRect(boxX + padX, ry - 8, 3, 10);
+          ctx.fillRect(boxX + padX, ry - 8, 3, 9);
 
           // Criterion name
-          ctx.font = '500 11px "Space Grotesk", sans-serif';
+          ctx.font = isCompact
+            ? '500 10px "Space Grotesk", sans-serif'
+            : '500 11px "Space Grotesk", sans-serif';
           ctx.fillStyle = redLight ? '#ffb3a6' : '#eef3fa';
           ctx.textAlign = 'left';
-          ctx.fillText(row.name, boxX + padX + 8, ry);
+          ctx.fillText(row.name, boxX + padX + 7, ry);
 
-          // Compact status
-          ctx.font = '400 10.5px "Space Grotesk", sans-serif';
+          // Compact status (abbreviate slightly on narrow mobile screens)
+          ctx.font = isCompact
+            ? '400 9.5px "Space Grotesk", sans-serif'
+            : '400 10.5px "Space Grotesk", sans-serif';
           ctx.fillStyle = redLight ? '#d88578' : '#b8c8df';
-          ctx.fillText(row.statusDe, boxX + padX + 58, ry);
+          const statusLabel = isCompact
+            ? row.statusDe.replace('Nur Fernglas/Teleskop', 'Nur Fernglas').replace('Erfüllt (≥8° / ≥5°)', 'Erfüllt')
+            : row.statusDe;
+          ctx.fillText(statusLabel, boxX + padX + (isCompact ? 48 : 58), ry);
 
           // Live score / threshold on right in tabular mono
-          ctx.font = '400 10.5px "IBM Plex Mono", monospace';
+          ctx.font = isCompact
+            ? '400 9.5px "IBM Plex Mono", monospace'
+            : '400 10.5px "IBM Plex Mono", monospace';
           ctx.fillStyle = redLight ? '#ffa899' : '#9eb0c9';
           ctx.textAlign = 'right';
           ctx.fillText(row.valueText, boxX + boxW - padX, ry);
@@ -639,9 +654,9 @@ export function HorizonSkyView({
     }
 
     // 7. Optics Loupe (top-right magnified crescent inset showing true horn tilt)
-    const loupeR = 52;
-    const loupeX = w - loupeR - 20;
-    const loupeY = loupeR + 18;
+    const loupeR = isCompact ? 30 : 52;
+    const loupeX = w - loupeR - (isCompact ? 12 : 20);
+    const loupeY = isCompact ? 56 + loupeR : loupeR + 18;
     ctx.save();
     ctx.beginPath();
     ctx.arc(loupeX, loupeY, loupeR, 0, Math.PI * 2);
@@ -655,24 +670,26 @@ export function HorizonSkyView({
       ctx,
       loupeX,
       loupeY,
-      29,
+      isCompact ? 17 : 29,
       geom.illuminationFraction,
       geom.brightLimbAngleRad,
       redLight,
     );
 
-    ctx.font = '11px "IBM Plex Mono", monospace';
+    ctx.font = isCompact
+      ? '10px "IBM Plex Mono", monospace'
+      : '11px "IBM Plex Mono", monospace';
     ctx.fillStyle = redLight ? '#ffb4a6' : '#e6eefb';
     ctx.textAlign = 'center';
     ctx.fillText(
-      `Sichel ${(geom.illuminationFraction * 100).toFixed(2)} %`,
+      `${(geom.illuminationFraction * 100).toFixed(2)} %`,
       loupeX,
-      loupeY + loupeR + 16,
+      loupeY + loupeR + 14,
     );
     ctx.fillText(
-      `Breite W' ${geom.crescentWidthArcmin.toFixed(2)}'`,
+      `W' ${geom.crescentWidthArcmin.toFixed(2)}'`,
       loupeX,
-      loupeY + loupeR + 30,
+      loupeY + loupeR + 26,
     );
     ctx.restore();
   }, [cesiumViewer]);
