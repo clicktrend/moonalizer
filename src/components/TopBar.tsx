@@ -3,10 +3,12 @@ import { CrescentType, CriterionId } from '../core/types';
 import { CRITERIA } from '../core/criteria';
 import { LOCALE_LIST, LocaleId, useI18n } from '../i18n';
 import { CLOUD_UI_STRINGS } from '../i18n/liveStrings';
+import { ONBOARDING_STRINGS } from '../i18n/onboardingStrings';
 import { BasemapStyle, FlightMode } from './GlobeView';
 import {
   CloudIcon,
   GlobeIcon,
+  HelpIcon,
   HorizonIcon,
   LandingIcon,
   LayersIcon,
@@ -37,6 +39,7 @@ interface TopBarProps {
   onCloudOpacityChange: (alpha: number) => void;
   sheetOpen: boolean;
   onToggleSheet: () => void;
+  onStartTour: () => void;
 }
 
 export function TopBar({
@@ -58,9 +61,11 @@ export function TopBar({
   onCloudOpacityChange,
   sheetOpen,
   onToggleSheet,
+  onStartTour,
 }: TopBarProps) {
   const { locale, t, setLocale } = useI18n();
   const cloudT = CLOUD_UI_STRINGS[locale];
+  const tourT = ONBOARDING_STRINGS[locale];
   const [openMenu, setOpenMenu] = useState<'none' | 'opacity' | 'options' | 'lang'>('none');
 
   const toggleMenu = (target: 'opacity' | 'options' | 'lang') => {
@@ -87,6 +92,7 @@ export function TopBar({
         <button
           type="button"
           role="tab"
+          data-tour="globe-tab"
           aria-selected={viewMode === 'globe'}
           className={`mode-pill-btn ${viewMode === 'globe' ? 'is-active' : ''}`}
           onClick={() => onViewModeChange('globe')}
@@ -97,6 +103,7 @@ export function TopBar({
         <button
           type="button"
           role="tab"
+          data-tour="horizon-tab"
           aria-selected={viewMode === 'horizon'}
           className={`mode-pill-btn ${viewMode === 'horizon' ? 'is-active' : ''}`}
           onClick={() => onViewModeChange('horizon')}
@@ -179,6 +186,18 @@ export function TopBar({
               aria-expanded={openMenu === 'options'}
             >
               <SlidersIcon size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-circle-btn"
+              onClick={() => {
+                setOpenMenu('none');
+                onStartTour();
+              }}
+              title={tourT.restartTitle}
+              aria-label={tourT.restartTitle}
+            >
+              <HelpIcon size={16} />
             </button>
           </div>
 

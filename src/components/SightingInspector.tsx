@@ -209,6 +209,7 @@ export function SightingInspector({
 
           <div className="sheet-brand-actions">
             <select
+              data-tour="criterion"
               aria-label={t.nav.criterionLabel}
               className="criterion-mini-select"
               value={activeCriterion}
@@ -234,7 +235,7 @@ export function SightingInspector({
         </div>
 
         {/* Apple-Maps Integrated Search Bar + GPS Icon */}
-        <div className="search-wrap">
+        <div className="search-wrap" data-tour="location">
           <form className="apple-search-bar" onSubmit={handleSearch}>
             <SearchIcon size={15} className="search-glyph" />
             <input
@@ -312,7 +313,7 @@ export function SightingInspector({
         </div>
 
         {/* Unified Date & 3-Evening Segmented Control (always visible!) */}
-        <div className="date-stack">
+        <div className="date-stack" data-tour="date">
           <div className="date-top-row">
             <select
               aria-label={t.date.hijriMonthLabel}

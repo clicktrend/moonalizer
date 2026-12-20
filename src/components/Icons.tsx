@@ -276,3 +276,13 @@ export function ChevronRightIcon({ size = 13, className }: IconProps) {
     </svg>
   );
 }
+
+export function HelpIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.5 9.2a2.6 2.6 0 0 1 5 1c0 1.6-2.5 2-2.5 3.3" />
+      <circle cx="12" cy="17.2" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

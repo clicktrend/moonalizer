@@ -1763,7 +1763,7 @@ export function HorizonSkyView({
       />
 
       {/* Top-Right (or Top-Left in RTL) Pure Icon-Only Overlay Pill */}
-      <div className="sky-icon-pill glass-panel" role="group" aria-label={t.nav.horizon}>
+      <div className="sky-icon-pill glass-panel" data-tour="horizon-filters" role="group" aria-label={t.nav.horizon}>
         {isPannedAway && (
           <button
             type="button"
@@ -1817,6 +1817,7 @@ export function HorizonSkyView({
         </button>
         <button
           type="button"
+          data-tour="horizon-criteria-btn"
           className={`icon-circle-btn ${showCriteriaHud ? 'is-active' : ''}`}
           onClick={() => setShowCriteriaHud((v) => !v)}
           title={t.horizon.criteriaTitle}
@@ -1827,7 +1828,7 @@ export function HorizonSkyView({
       </div>
 
       {/* Floating Frosted Glass Unified Date + Context Time Dock */}
-      <div className="sky-scrubber-dock glass-panel">
+      <div className="sky-scrubber-dock glass-panel" data-tour="time-dock">
         {/* Floating Date & Hijri Picker Popover right above the dock (works on Desktop & iPhone!) */}
         {datePopoverOpen && (
           <div className="dock-date-popover glass-panel" role="dialog" aria-label={liveT.pickDateTitle}>

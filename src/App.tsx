@@ -32,6 +32,7 @@ import { TopBar, ViewMode } from './components/TopBar';
 import { SightingInspector } from './components/SightingInspector';
 import { LegendBar } from './components/LegendBar';
 import { LiveFeedPip } from './components/LiveFeedPip';
+import { OnboardingTour } from './components/OnboardingTour';
 
 function readInitialUrlState() {
   const params = new URLSearchParams(window.location.search);
@@ -94,6 +95,38 @@ export function App() {
   const [liveClockNow, setLiveClockNow] = useState<Date>(() => new Date());
   const [cesiumViewer, setCesiumViewer] = useState<Cesium.Viewer | null>(null);
   const [horizonScrubTime, setHorizonScrubTime] = useState<Date | null>(null);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+
+  // Auto-launch guided onboarding once for first-time visitors (dismissible anytime with X)
+  useEffect(() => {
+    try {
+      const done = window.localStorage.getItem('moonalizer_onboarding_v1');
+      if (done === 'done') return;
+    } catch {
+      // Ignore storage errors
+    }
+    const timer = window.setTimeout(() => {
+      setTourStep(0);
+      setTourOpen(true);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleCloseTour = useCallback(() => {
+    setTourOpen(false);
+    try {
+      window.localStorage.setItem('moonalizer_onboarding_v1', 'done');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleStartTour = useCallback(() => {
+    setSheetOpen(true);
+    setTourStep(0);
+    setTourOpen(true);
+  }, []);
 
   // Keep 3D globe real-time terminator fresh when liveClockMode is active
   useEffect(() => {
@@ -502,6 +535,7 @@ export function App() {
           onCloudOpacityChange={setCloudOpacity}
           sheetOpen={sheetOpen}
           onToggleSheet={() => setSheetOpen((v) => !v)}
+          onStartTour={handleStartTour}
         />
 
         {horizonVisible && livePipOpen && horizonLiveFeeds.length > 0 && (
@@ -551,6 +585,17 @@ export function App() {
           onSelectLocation={handleSelectLocation}
           liveClockMode={liveClockMode}
           onEnableLiveNow={handleEnableLiveNow}
+        />
+
+        <OnboardingTour
+          isOpen={tourOpen}
+          stepIndex={tourStep}
+          onStepChange={setTourStep}
+          onClose={handleCloseTour}
+          viewMode={viewMode}
+          horizonVisible={horizonVisible}
+          onRequestViewMode={handleViewModeChange}
+          onEnsureSheetOpen={() => setSheetOpen(true)}
         />
       </main>
     </div>
