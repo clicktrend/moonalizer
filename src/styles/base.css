@@ -6,6 +6,7 @@
 
 html,
 body {
+  color-scheme: dark;
   margin: 0;
   padding: 0;
   min-height: 100%;
@@ -16,7 +17,7 @@ body {
   font-size: 16px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  scrollbar-color: var(--color-surface-3) var(--color-surface-1);
+  scrollbar-color: var(--color-fill-active) var(--color-bg);
 }
 
 ::selection {
@@ -36,6 +37,18 @@ select {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+
+select,
+input[type='date'],
+input[type='time'] {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: var(--color-surface-menu);
+  color: var(--color-ink);
 }
 
 :focus-visible {

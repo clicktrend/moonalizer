@@ -393,8 +393,9 @@ export function findNearbyPlanets(
 }
 
 /**
- * Generates Sun & Moon sky trajectory samples from -20 min before sunset to +90 min after (or moonset),
- * used for the interactive Sky View time-scrubber and visual arc!
+ * Generates Sun & Moon sky trajectory samples starting 2 hours (-120 min) before sunset
+ * (for equipment setup, solar alignment & daytime CCD stacking) through +90 min / moonset,
+ * used for the interactive Sky View time-scrubber and visual arc.
  */
 export function computeSkyTrajectory(
   sunEvent: Date,
@@ -410,8 +411,8 @@ export function computeSkyTrajectory(
   );
 
   const samples: TrajectorySample[] = [];
-  const startOffsetMin = crescentType === 'evening' ? -20 : -90;
-  let endOffsetMin = crescentType === 'evening' ? 90 : 20;
+  const startOffsetMin = crescentType === 'evening' ? -120 : -90;
+  let endOffsetMin = crescentType === 'evening' ? 90 : 120;
 
   if (moonEvent && crescentType === 'evening') {
     const lagMin = (moonEvent.getTime() - sunEvent.getTime()) / 60000;
@@ -419,7 +420,7 @@ export function computeSkyTrajectory(
   } else if (moonEvent && crescentType === 'morning') {
     const lagMin = (sunEvent.getTime() - moonEvent.getTime()) / 60000;
     const minStart = -Math.max(45, Math.min(140, Math.ceil(lagMin / 5) * 5 + 15));
-    for (let m = minStart; m <= 20; m += 5) {
+    for (let m = minStart; m <= 120; m += 5) {
       const t = new Date(sunEvent.getTime() + m * 60000);
       const geom = computeCelestialGeometry(t, observer, atmosphere);
       samples.push({

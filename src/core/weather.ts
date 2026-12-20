@@ -67,6 +67,83 @@ export function computeSkyTransparency(params: {
   return { score, summaryDe };
 }
 
+/**
+ * Computes effective sky visibility (0..1) for a specific Moon altitude & illumination phase.
+ *
+ * A thin 1% crescent at +3° altitude looks through ~14 airmasses of horizon mist & low stratus,
+ * whereas a bright 75% gibbous/full Moon at +55° altitude shines through ~1.2 airmasses and easily
+ * pierces ground haze, thin cirrus, and light partial clouds — only dense low/mid overcast blocks it.
+ */
+export function computeEffectiveSkyVisibility(
+  weather: WeatherForecast | null,
+  moonAltitudeDeg: number,
+  illuminationFraction: number,
+): number {
+  if (!weather) return 1;
+
+  const altRelief = clamp((moonAltitudeDeg - 8) / 28, 0, 1);
+  const brightFactor = clamp((illuminationFraction - 0.08) / 0.42, 0, 1);
+
+  // For young crescents hugging the horizon, preserve the strict horizon-calibrated score verbatim
+  if (altRelief <= 0.01 && brightFactor <= 0.01) {
+    return weather.skyTransparencyScore;
+  }
+
+  const low = weather.cloudCoverLowPct;
+  const mid = weather.cloudCoverMidPct;
+  const high = weather.cloudCoverHighPct;
+  const total = weather.cloudCoverTotalPct;
+
+  let effectiveCloudPct: number;
+  if (low !== null || mid !== null || high !== null) {
+    const lowW = 0.85 - brightFactor * 0.16 - altRelief * 0.08; // 0.85 -> 0.61
+    const midW = 0.45 - brightFactor * 0.14 - altRelief * 0.05; // 0.45 -> 0.26
+    const highW = 0.18 - brightFactor * 0.10 - altRelief * 0.04; // 0.18 -> 0.04
+    effectiveCloudPct = clamp(
+      (low ?? 0) * lowW + (mid ?? 0) * midW + (high ?? 0) * highW,
+      0,
+      100,
+    );
+    // Solid opaque overcast still blocks even a bright high Moon
+    if (total !== null && total > 90 && (low ?? 0) >= 75) {
+      effectiveCloudPct = Math.max(effectiveCloudPct, total * (0.78 - brightFactor * 0.08));
+    }
+  } else {
+    const totalScale = 1 - brightFactor * altRelief * 0.35;
+    effectiveCloudPct = clamp((total ?? 50) * totalScale, 0, 100);
+  }
+
+  let score = 1 - effectiveCloudPct / 100;
+
+  // Ground mist (visibility) & boundary-layer aerosol haze mainly obscure low-altitude horizon paths
+  const horizonPathWeight = 1 - altRelief * 0.9;
+  if (weather.visibilityMeters !== null && horizonPathWeight > 0.05) {
+    const visKm = weather.visibilityMeters / 1000;
+    if (visKm < 20) {
+      const visFactor = clamp(visKm / 20, 0.15, 1);
+      const rawMult = 0.45 + 0.55 * visFactor;
+      score *= 1 - (1 - rawMult) * horizonPathWeight;
+    }
+  }
+
+  if (
+    weather.aerosolOpticalDepth !== null &&
+    weather.aerosolOpticalDepth > 0.25 &&
+    horizonPathWeight > 0.05
+  ) {
+    const rawMult = clamp(1 - (weather.aerosolOpticalDepth - 0.25) * 0.65, 0.25, 1);
+    score *= 1 - (1 - rawMult) * horizonPathWeight;
+  }
+
+  // Bright gibbous/full Moon high overhead remains easily spotted through thin veil & cloud gaps
+  if (brightFactor > 0 && altRelief > 0 && (low ?? 0) < 80) {
+    const gapBoost = brightFactor * altRelief * (1 - (low ?? 0) / 100) * 0.22;
+    score += gapBoost;
+  }
+
+  return clamp(Math.max(score, weather.skyTransparencyScore), 0.02, 0.99);
+}
+
 function findClosestHourIndex(times: string[], targetUtc: Date): number {
   const targetMs = targetUtc.getTime();
   let bestIdx = 0;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getHijriMonthConjunction } from '../src/core/hijri';
 import { analyzeLocation, evaluateInstantCriteria } from '../src/core/criteria';
 import { computeVisibilityGrid } from '../src/core/grid';
-import { computeSkyTransparency } from '../src/core/weather';
+import { computeEffectiveSkyVisibility, computeSkyTransparency } from '../src/core/weather';
 import { buildLaypersonGuide } from '../src/core/guide';
 import {
   atmosphericRefractionDeg,
@@ -177,5 +177,54 @@ describe('Moonalizer Core Astronomy Engine', () => {
     const bestHud = evaluateInstantCriteria(bestGeom, analysis.ephemeris);
     expect(bestHud.blocked).toBe(false);
     expect(bestHud.rows.find((r) => r.id === 'odeh')?.statusDe).toBe('Bloßes Auge');
+  });
+
+  it('keeps bright high gibbous/full Moon visibility high despite light horizon haze while still blocking solid overcast', () => {
+    const moderateHaze = computeSkyTransparency({
+      cloudLow: 25,
+      cloudMid: 30,
+      cloudHigh: 60,
+      cloudTotal: 60,
+      visibilityMeters: 11000,
+      aod: 0.35,
+    });
+    const mockWeather = {
+      source: 'open-meteo-forecast' as const,
+      timeIso: '2026-12-19T18:00:00Z',
+      elevationMeters: 644,
+      temperatureC: 8,
+      pressureHpa: 1018,
+      cloudCoverTotalPct: 60,
+      cloudCoverLowPct: 25,
+      cloudCoverMidPct: 30,
+      cloudCoverHighPct: 60,
+      visibilityMeters: 11000,
+      relativeHumidityPct: 72,
+      aerosolOpticalDepth: 0.35,
+      skyTransparencyScore: moderateHaze.score,
+      summaryDe: moderateHaze.summaryDe,
+    };
+
+    // Thin 2% crescent at +3° altitude feels full horizon haze penalty
+    const thinCrescentSky = computeEffectiveSkyVisibility(mockWeather, 3, 0.02);
+    expect(thinCrescentSky).toBeLessThan(0.55);
+
+    // Bright 75% gibbous Moon at +54.5° altitude easily pierces ground mist & cirrus
+    const highGibbousSky = computeEffectiveSkyVisibility(mockWeather, 54.5, 0.75);
+    expect(highGibbousSky).toBeGreaterThan(0.8);
+
+    // Solid 98% low overcast still blocks even a bright high Moon
+    const solidOvercast = computeEffectiveSkyVisibility(
+      {
+        ...mockWeather,
+        cloudCoverTotalPct: 98,
+        cloudCoverLowPct: 95,
+        cloudCoverMidPct: 90,
+        skyTransparencyScore: 0.12,
+      },
+      54.5,
+      0.75,
+    );
+    expect(solidOvercast).toBeLessThan(0.32);
   });
 });

@@ -1,84 +1,68 @@
-/* Hallmark · shape: app screen · genre: atmospheric · theme: Observatory (custom) · signature: 3D crescent visibility globe + live horizon sky dome · v2.0.0 */
-/* Critique: Dark instrument cockpit with single lunar-amber signal accent, tabular telemetry numerals, and true red-light field theme. */
+/* Hallmark · shape: app screen · genre: atmospheric · theme: Apple Obsidian (custom) · signature: Edge-to-edge 3D crescent observatory with frosted floating glass sheets · v2.0.0 */
+/* Critique: Native SF Pro system typography, neutral obsidian frosted glass over full-bleed 3D Earth/sky, icon-first controls, and true red-light night-vision theme. */
 
 :root {
-  --font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Menlo', monospace;
 
-  /* Observatory surface ladder */
-  --color-bg: #060911;
-  --color-surface-1: #0c1220;
-  --color-surface-2: #121b2e;
-  --color-surface-3: #1a253d;
-  --color-border: rgba(186, 206, 236, 0.14);
-  --color-border-strong: rgba(186, 206, 236, 0.28);
+  /* Apple Obsidian & Frosted Glass surfaces */
+  --color-bg: #05070c;
+  --color-surface-menu: #18181c;
+  --color-glass: rgba(24, 24, 28, 0.74);
+  --color-glass-strong: rgba(20, 20, 24, 0.86);
+  --color-fill-soft: rgba(255, 255, 255, 0.06);
+  --color-fill-control: rgba(255, 255, 255, 0.09);
+  --color-fill-active: rgba(255, 255, 255, 0.18);
+  --color-fill-well: rgba(0, 0, 0, 0.34);
+  --color-border: rgba(255, 255, 255, 0.13);
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+  --color-specular: rgba(255, 255, 255, 0.16);
+  --color-shadow: rgba(0, 0, 0, 0.48);
 
   /* Ink */
-  --color-ink: #eef3fa;
-  --color-ink-muted: #9eb0c9;
-  --color-ink-subtle: #6e819d;
+  --color-ink: #f5f5f7;
+  --color-ink-muted: rgba(235, 235, 245, 0.66);
+  --color-ink-subtle: rgba(235, 235, 245, 0.4);
 
-  /* Signal accent (lunar amber) */
-  --color-accent: #f2b749;
-  --color-accent-ink: #080b12;
-  --color-accent-soft: rgba(242, 183, 73, 0.16);
-  --color-focus: #f2b749;
+  /* Signal accents */
+  --color-primary-bg: #f5f5f7;
+  --color-primary-ink: #111114;
+  --color-accent: #f5c451;
+  --color-accent-soft: rgba(245, 196, 81, 0.16);
+  --color-gps-bg: rgba(10, 132, 255, 0.2);
+  --color-gps-fg: #409cff;
+  --color-focus: #409cff;
 
-  /* Visibility zone semantic tints (inspector badges) */
-  --zone-a-bg: rgba(67, 160, 47, 0.2);
-  --zone-a-fg: #7de068;
-  --zone-b-bg: rgba(255, 224, 32, 0.18);
-  --zone-b-fg: #ffe766;
-  --zone-c-bg: rgba(255, 167, 38, 0.2);
-  --zone-c-fg: #ffbe63;
-  --zone-muted-bg: rgba(158, 176, 201, 0.14);
-  --zone-muted-fg: #b8c7dc;
+  /* Apple Weather visibility spectrum & semantic zones */
+  --color-green: #30d158;
+  --color-yellow: #ffd60a;
+  --color-orange: #ff9f0a;
+  --color-danger: #ff453a;
+  --zone-a-bg: rgba(48, 209, 88, 0.18);
+  --zone-a-fg: #52e077;
+  --zone-b-bg: rgba(255, 214, 10, 0.18);
+  --zone-b-fg: #ffe047;
+  --zone-c-bg: rgba(255, 159, 10, 0.2);
+  --zone-c-fg: #ffb84d;
+  --zone-muted-bg: rgba(235, 235, 245, 0.12);
+  --zone-muted-fg: rgba(235, 235, 245, 0.72);
+  --spectrum-gradient: linear-gradient(90deg, #ff453a 0%, #ff9f0a 35%, #ffd60a 65%, #30d158 100%);
+  --timeline-gradient: linear-gradient(90deg, #ff9f0a 0%, #f5c451 100%);
 
-  /* Error & overlay */
-  --color-danger: #f06a6a;
-  --color-scrim: rgba(6, 9, 17, 0.82);
-
-  /* Radius & spacing scale */
-  --radius-sm: 6px;
-  --radius-md: 10px;
+  /* Glass blur & radii */
+  --glass-blur: blur(30px) saturate(180%);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-sheet: 22px;
+  --radius-pill: 999px;
   --dur-micro: 120ms;
-  --dur-short: 200ms;
+  --dur-short: 220ms;
 
   /* Fixed app type scale */
   --text-xs: 0.75rem;
   --text-sm: 0.84rem;
   --text-base: 0.94rem;
   --text-lg: 1.125rem;
-  --text-xl: 1.5rem;
-}
-
-/* Astronomer red-light field mode: preserves scotopic night vision */
-[data-theme='redlight'] {
-  --color-bg: #080202;
-  --color-surface-1: #130404;
-  --color-surface-2: #1f0707;
-  --color-surface-3: #2d0b0b;
-  --color-border: rgba(255, 92, 74, 0.22);
-  --color-border-strong: rgba(255, 92, 74, 0.42);
-
-  --color-ink: #ffb3a6;
-  --color-ink-muted: #c86d60;
-  --color-ink-subtle: #8c4138;
-
-  --color-accent: #ff453a;
-  --color-accent-ink: #120202;
-  --color-accent-soft: rgba(255, 69, 58, 0.22);
-  --color-focus: #ff6961;
-
-  --zone-a-bg: rgba(255, 85, 70, 0.24);
-  --zone-a-fg: #ffb3a6;
-  --zone-b-bg: rgba(255, 85, 70, 0.18);
-  --zone-b-fg: #ff9c8e;
-  --zone-c-bg: rgba(255, 85, 70, 0.14);
-  --zone-c-fg: #e27e70;
-  --zone-muted-bg: rgba(200, 109, 96, 0.14);
-  --zone-muted-fg: #c86d60;
-
-  --color-danger: #ff6961;
-  --color-scrim: rgba(14, 2, 2, 0.88);
+  --text-xl: 2rem;
 }

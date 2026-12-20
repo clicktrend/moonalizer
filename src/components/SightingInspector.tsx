@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import {
   CriterionId,
   LaypersonGuide,
@@ -8,7 +8,27 @@ import {
 } from '../core/types';
 import { CRITERIA } from '../core/criteria';
 import { formatLocalTime } from '../core/guide';
-import { HIJRI_MONTHS, HijriMonthInfo } from '../core/hijri';
+import { HijriMonthInfo } from '../core/hijri';
+import {
+  formatShortDayMonth,
+  getPresetLocations,
+  localizeWeatherQuality,
+  localizeWeatherSummary,
+  matchPresetKey,
+  useI18n,
+} from '../i18n';
+import { LIVE_STRINGS } from '../i18n/liveStrings';
+import {
+  CloudIcon,
+  CompassIcon,
+  EyeIcon,
+  GpsIcon,
+  HazeIcon,
+  HorizonIcon,
+  MoonMarkIcon,
+  SearchIcon,
+  SidebarIcon,
+} from './Icons';
 
 interface SightingInspectorProps {
   location: ObserverLocation;
@@ -25,9 +45,13 @@ interface SightingInspectorProps {
   weatherError: string | null;
   activeCriterion: CriterionId;
   viewMode: 'globe' | 'horizon';
+  sheetOpen: boolean;
+  onToggleSheet: () => void;
   onCriterionChange: (c: CriterionId) => void;
   onToggleView: () => void;
   onSelectLocation: (loc: ObserverLocation, flyTo?: boolean) => void;
+  liveClockMode: boolean;
+  onEnableLiveNow: () => void;
 }
 
 interface NominatimHit {
@@ -35,14 +59,6 @@ interface NominatimHit {
   lat: string;
   lon: string;
 }
-
-const PRESET_LOCATIONS: ObserverLocation[] = [
-  { name: 'Mekka', lat: 21.4225, lon: 39.8262, elevationMeters: 277 },
-  { name: 'Köln', lat: 50.9375, lon: 6.9603, elevationMeters: 53 },
-  { name: 'Istanbul', lat: 41.0082, lon: 28.9784, elevationMeters: 40 },
-  { name: 'Kapstadt', lat: -33.9249, lon: 18.4241, elevationMeters: 25 },
-  { name: 'Lima', lat: -12.0464, lon: -77.0428, elevationMeters: 154 },
-];
 
 export function SightingInspector({
   location,
@@ -59,22 +75,32 @@ export function SightingInspector({
   weatherError,
   activeCriterion,
   viewMode,
+  sheetOpen,
+  onToggleSheet,
   onCriterionChange,
   onToggleView,
   onSelectLocation,
+  liveClockMode,
+  onEnableLiveNow,
 }: SightingInspectorProps) {
+  const { locale, t } = useI18n();
+  const liveT = LIVE_STRINGS[locale];
   const [showExpert, setShowExpert] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [results, setResults] = useState<NominatimHit[]>([]);
   const [locating, setLocating] = useState(false);
 
+  const presetLocations = useMemo(() => getPresetLocations(t), [t]);
+  const activePresetKey = matchPresetKey(location);
+
   const { ephemeris, evaluation, allCriteria } = analysis;
   const geom = ephemeris.atBestTime ?? ephemeris.atSunEvent;
-
-  const coordStr = `${Math.abs(location.lat).toFixed(3)}° ${location.lat >= 0 ? 'N' : 'S'}, ${Math.abs(location.lon).toFixed(3)}° ${location.lon >= 0 ? 'O' : 'W'}`;
   const elevationDisplay = weather?.elevationMeters ?? location.elevationMeters ?? 0;
+
+  const compactCoords = `${Math.abs(location.lat).toFixed(1)}° ${location.lat >= 0 ? 'N' : 'S'} · ${Math.round(elevationDisplay)} m`;
 
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
@@ -86,16 +112,16 @@ export function SightingInspector({
     try {
       const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(trimmed)}`;
       const res = await fetch(url, {
-        headers: { 'Accept-Language': 'de,en' },
+        headers: { 'Accept-Language': `${locale},en` },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: NominatimHit[] = await res.json();
       setResults(data);
       if (data.length === 0) {
-        setSearchError('Kein Ort gefunden.');
+        setSearchError(t.search.noResults);
       }
     } catch {
-      setSearchError('Ortssuche derzeit nicht erreichbar.');
+      setSearchError(t.search.searchFailed);
     } finally {
       setSearching(false);
     }
@@ -103,7 +129,7 @@ export function SightingInspector({
 
   const handleLocate = () => {
     if (!navigator.geolocation) {
-      setSearchError('Browser unterstützt keine Standortabfrage.');
+      setSearchError(t.search.gpsNotSupported);
       return;
     }
     setLocating(true);
@@ -111,424 +137,487 @@ export function SightingInspector({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
+        setQuery('');
         onSelectLocation(
           {
             lat: Number(pos.coords.latitude.toFixed(4)),
             lon: Number(pos.coords.longitude.toFixed(4)),
             elevationMeters: pos.coords.altitude ? Math.round(pos.coords.altitude) : 0,
-            name: 'Mein Standort',
+            name: t.search.selectedLocation,
           },
           true,
         );
       },
       () => {
         setLocating(false);
-        setSearchError('Standortfreigabe abgelehnt (auf iOS nur über HTTPS verfügbar).');
+        setSearchError(t.search.gpsFailed);
       },
       { enableHighAccuracy: true, timeout: 8000 },
     );
   };
 
+  // Compute twilight timeline visual marker positions
+  const isEvening = ephemeris.crescentType === 'evening';
+  const sunStr = ephemeris.sunsetOrSunrise
+    ? formatLocalTime(ephemeris.sunsetOrSunrise, location.lon).slice(0, 5)
+    : null;
+  const peakStr = ephemeris.bestTime
+    ? formatLocalTime(ephemeris.bestTime, location.lon).slice(0, 5)
+    : null;
+  const moonStr = ephemeris.moonsetOrMoonrise
+    ? formatLocalTime(ephemeris.moonsetOrMoonrise, location.lon).slice(0, 5)
+    : null;
+  const hasTimeline =
+    Boolean(sunStr && peakStr && moonStr && ephemeris.lagMinutes && ephemeris.lagMinutes > 0);
+
+  const weatherShortLabel =
+    weather?.source === 'open-meteo-forecast'
+      ? t.inspector.weatherLive
+      : weather?.source === 'open-meteo-archive'
+        ? t.inspector.weatherEra5
+        : t.inspector.weatherClimatology;
+
+  const weatherQuality = weather ? localizeWeatherQuality(t, weather.skyTransparencyScore) : '—';
+  const weatherSummaryText = weather ? localizeWeatherSummary(t, weather) : null;
+
+  const spectrumPos = Math.max(4, Math.min(96, guide.combinedProbabilityPct));
+  const hiddenOnMobile = viewMode === 'horizon';
+
   return (
-    <aside className="inspector" aria-label="Standort, Datum und Analyse">
-      {/* Primary Input Section: Location + Date unified and always visible */}
-      <div className="inspector-section inspector-head">
-        <div className="inspector-title-row">
-          <div>
-            <h2 className="inspector-place">{location.name ?? 'Gewählter Standort'}</h2>
-            <p className="inspector-coords mono-num">
-              {coordStr} · {Math.round(elevationDisplay)} m ü. NN
-            </p>
+    <aside
+      className={`inspector-sheet glass-panel ${sheetOpen ? 'is-open' : 'is-collapsed'} ${mobileExpanded ? 'is-mobile-expanded' : ''} ${hiddenOnMobile ? 'is-hidden-mobile' : ''}`}
+      aria-label={t.nav.openPanel}
+    >
+      {/* Mobile Grab Handle to expand/collapse Bottom Sheet */}
+      <button
+        type="button"
+        className="sheet-grabber-btn"
+        onClick={() => setMobileExpanded((v) => !v)}
+        aria-label={mobileExpanded ? t.inspector.collapseSheet : t.inspector.expandSheet}
+        aria-expanded={mobileExpanded}
+      >
+        <span className="sheet-grabber-bar" />
+      </button>
+
+      {/* Fixed Header: Brand + Unified Location & Date Primary Inputs */}
+      <div className="sheet-fixed-top">
+        <div className="sheet-brand-row">
+          <div className="brand-lockup">
+            <MoonMarkIcon size={18} className="brand-mark" />
+            <span className="brand-name">Moonalizer</span>
           </div>
-          <button type="button" className="btn-primary" onClick={onToggleView}>
-            {viewMode === 'globe' ? 'Horizont ansehen' : '3D-Globus'}
-          </button>
-        </div>
 
-        <div className="primary-inputs">
-          <div className="input-group">
-            <span className="input-group-label">Ort</span>
-            <div className="search-wrap">
-              <form className="search-form" onSubmit={handleSearch}>
-                <input
-                  type="search"
-                  className="ctrl-input search-input"
-                  placeholder="Stadt suchen (z. B. Köln, Mekka) …"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  aria-label="Ort suchen"
-                />
-                <button type="submit" className="btn-secondary" disabled={searching}>
-                  {searching ? '…' : 'Suchen'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={handleLocate}
-                  disabled={locating}
-                  title="Aktuellen GPS-Standort verwenden"
-                >
-                  {locating ? '…' : 'GPS'}
-                </button>
-              </form>
-
-              {searchError && (
-                <div className="search-dropdown search-error" role="alert">
-                  {searchError}
-                </div>
-              )}
-
-              {results.length > 0 && (
-                <ul className="search-dropdown" role="listbox">
-                  {results.map((hit) => (
-                    <li key={`${hit.lat}-${hit.lon}`}>
-                      <button
-                        type="button"
-                        className="search-hit"
-                        onClick={() => {
-                          const shortName = hit.display_name.split(',')[0];
-                          onSelectLocation(
-                            {
-                              lat: Number(Number(hit.lat).toFixed(4)),
-                              lon: Number(Number(hit.lon).toFixed(4)),
-                              name: shortName,
-                            },
-                            true,
-                          );
-                          setQuery(shortName);
-                          setResults([]);
-                        }}
-                      >
-                        {hit.display_name}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="preset-row" aria-label="Schnellwahl-Standorte">
-              {PRESET_LOCATIONS.map((p) => (
-                <button
-                  key={p.name}
-                  type="button"
-                  className={`preset-btn ${location.name === p.name ? 'is-active' : ''}`}
-                  onClick={() => onSelectLocation(p, true)}
-                >
-                  {p.name}
-                </button>
+          <div className="sheet-brand-actions">
+            <select
+              aria-label={t.nav.criterionLabel}
+              className="criterion-mini-select"
+              value={activeCriterion}
+              onChange={(e) => onCriterionChange(e.target.value as CriterionId)}
+            >
+              {(Object.keys(CRITERIA) as CriterionId[]).map((id) => (
+                <option key={id} value={id}>
+                  {t.criteria.names[id]}
+                </option>
               ))}
-            </div>
+            </select>
+
+            <button
+              type="button"
+              className="icon-mini-btn desktop-only"
+              onClick={onToggleSheet}
+              title={t.nav.hidePanel}
+              aria-label={t.nav.hidePanel}
+            >
+              <SidebarIcon size={15} />
+            </button>
           </div>
+        </div>
 
-          <div className="input-group">
-            <span className="input-group-label">Datum &amp; Hijri-Monat</span>
-            <div className="date-controls-row">
-              <select
-                aria-label="Hijri-Monat"
-                className="ctrl-select date-hijri-month"
-                value={hijriMonth}
-                onChange={(e) => onHijriChange(hijriYear, Number(e.target.value))}
-              >
-                {HIJRI_MONTHS.map((name, idx) => (
-                  <option key={name} value={idx + 1}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+        {/* Apple-Maps Integrated Search Bar + GPS Icon */}
+        <div className="search-wrap">
+          <form className="apple-search-bar" onSubmit={handleSearch}>
+            <SearchIcon size={15} className="search-glyph" />
+            <input
+              type="search"
+              className="apple-search-input"
+              placeholder={location.name ?? t.search.placeholder}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label={t.search.placeholder}
+            />
+            {!query && <span className="search-coords mono-num">{compactCoords}</span>}
+            {searching && <span className="search-coords">…</span>}
+            <button
+              type="button"
+              className="gps-icon-btn"
+              onClick={handleLocate}
+              disabled={locating}
+              title={t.search.gpsTitle}
+              aria-label={t.search.gpsTitle}
+            >
+              <GpsIcon size={13} />
+            </button>
+          </form>
 
-              <input
-                aria-label="Hijri-Jahr"
-                type="number"
-                className="ctrl-input ctrl-year mono-num"
-                min={1360}
-                max={1500}
-                value={hijriYear}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (val >= 1360 && val <= 1500) {
-                    onHijriChange(val, hijriMonth);
-                  }
-                }}
-              />
-
-              <input
-                aria-label="Gregorianisches Datum"
-                type="date"
-                className="ctrl-input date-gregorian mono-num"
-                value={dateStr}
-                min="1940-01-01"
-                max="2099-12-31"
-                onChange={(e) => {
-                  if (e.target.value) onDateChange(e.target.value);
-                }}
-              />
+          {searchError && (
+            <div className="search-dropdown glass-panel search-error" role="alert">
+              {searchError}
             </div>
+          )}
 
-            <div className="candidate-days-row" role="group" aria-label="Sichtungsabende rund um Konjunktion">
-              {hijriInfo.candidateDates.map((d, idx) => (
-                <button
-                  key={d}
-                  type="button"
-                  className={`day-btn mono-num ${dateStr === d ? 'is-active' : ''}`}
-                  onClick={() => onDateChange(d)}
-                  title={`Sichtungsabend ${idx + 1}: ${d}`}
-                >
-                  Abend {idx + 1} · {d.slice(8, 10)}.{d.slice(5, 7)}.
-                </button>
+          {results.length > 0 && (
+            <ul className="search-dropdown glass-panel" role="listbox">
+              {results.map((hit) => (
+                <li key={`${hit.lat}-${hit.lon}`}>
+                  <button
+                    type="button"
+                    className="search-hit"
+                    onClick={() => {
+                      const shortName = hit.display_name.split(',')[0];
+                      onSelectLocation(
+                        {
+                          lat: Number(Number(hit.lat).toFixed(4)),
+                          lon: Number(Number(hit.lon).toFixed(4)),
+                          name: shortName,
+                        },
+                        true,
+                      );
+                      setQuery('');
+                      setResults([]);
+                    }}
+                  >
+                    {hit.display_name}
+                  </button>
+                </li>
               ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Primary Verdict + Combined Probability */}
-      <div className="inspector-section">
-        <div className="verdict-header">
-          <div className="prob-block">
-            <span className="prob-value mono-num">{guide.combinedProbabilityPct} %</span>
-            <span className="prob-caption">
-              {weather ? 'Gesamt-Chance (Astronomie × Wetter)' : 'Astronomische Chance'}
-            </span>
-          </div>
-          <div className="zone-pill" data-zone={evaluation.zone}>
-            {evaluation.shortLabelDe}
-          </div>
-        </div>
-
-        <p className="verdict-text">{guide.verdictDe}</p>
-
-        {guide.timeWindowDe && (
-          <dl className="guide-grid">
-            <div className="guide-row">
-              <dt>Zeitfenster</dt>
-              <dd className="mono-num">{guide.timeWindowDe}</dd>
-            </div>
-            {guide.directionDe && (
-              <div className="guide-row">
-                <dt>Blickrichtung</dt>
-                <dd className="mono-num">{guide.directionDe}</dd>
-              </div>
-            )}
-            {guide.handRuleDe && (
-              <div className="guide-row">
-                <dt>Faust-Regel</dt>
-                <dd>{guide.handRuleDe}</dd>
-              </div>
-            )}
-            {guide.planetAnchorDe && (
-              <div className="guide-row">
-                <dt>Himmels-Anker</dt>
-                <dd>{guide.planetAnchorDe}</dd>
-              </div>
-            )}
-            <div className="guide-row">
-              <dt>Ausrüstung</dt>
-              <dd>{guide.equipmentTipDe}</dd>
-            </div>
-          </dl>
-        )}
-
-        <details className="field-steps">
-          <summary>Schritt-für-Schritt-Anleitung für draußen</summary>
-          <ol className="steps-list">
-            {guide.stepsDe.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-        </details>
-      </div>
-
-      {/* Weather & Horizon Transparency (Open-Meteo Live / Archive / Climatology) */}
-      <div className="inspector-section">
-        <div className="section-head">
-          <h3>Wetter &amp; Horizont-Transparenz</h3>
-          {weather && (
-            <span className="source-tag">
-              {weather.source === 'open-meteo-forecast'
-                ? 'Live-Vorhersage'
-                : weather.source === 'open-meteo-archive'
-                  ? 'ERA5-Historie'
-                  : `Klimatologie (${weather.climatologySampleYears ?? 8} J.)`}
-            </span>
+            </ul>
           )}
         </div>
 
-        {weatherLoading && (
-          <div className="weather-skeleton" aria-busy="true">
-            <div className="skeleton-line" />
-            <div className="skeleton-line short" />
+        {/* Borderless Soft City Pills */}
+        <div className="city-pills" role="group" aria-label={t.search.selectedLocation}>
+          {presetLocations.map((p) => (
+            <button
+              key={p.presetKey}
+              type="button"
+              className={`city-pill ${activePresetKey === p.presetKey ? 'is-active' : ''}`}
+              onClick={() => {
+                setQuery('');
+                onSelectLocation(p, true);
+              }}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+
+        {/* Unified Date & 3-Evening Segmented Control (always visible!) */}
+        <div className="date-stack">
+          <div className="date-top-row">
+            <select
+              aria-label={t.date.hijriMonthLabel}
+              className="soft-field soft-field-grow"
+              value={hijriMonth}
+              onChange={(e) => onHijriChange(hijriYear, Number(e.target.value))}
+            >
+              {t.hijriMonths.map((name, idx) => (
+                <option key={idx + 1} value={idx + 1}>
+                  {name}
+                </option>
+              ))}
+            </select>
+
+            <input
+              aria-label={t.date.hijriYearLabel}
+              type="number"
+              className="soft-field soft-year mono-num"
+              min={1360}
+              max={1500}
+              value={hijriYear}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (val >= 1360 && val <= 1500) {
+                  onHijriChange(val, hijriMonth);
+                }
+              }}
+            />
+
+            <input
+              aria-label={t.date.gregorianDateLabel}
+              type="date"
+              className="soft-field soft-date-input mono-num"
+              value={dateStr}
+              min="1940-01-01"
+              max="2099-12-31"
+              onChange={(e) => {
+                if (e.target.value) onDateChange(e.target.value);
+              }}
+            />
+          </div>
+
+          <div className="evening-well evening-well-with-now" role="group" aria-label={t.date.eveningsGroupLabel}>
+            {hijriInfo.candidateDates.map((d, idx) => (
+              <button
+                key={d}
+                type="button"
+                className={`evening-seg-btn mono-num ${dateStr === d && !liveClockMode ? 'is-active' : ''}`}
+                onClick={() => onDateChange(d)}
+                title={`${t.date.eveningLabel(idx)}: ${d}`}
+              >
+                {formatShortDayMonth(d, locale)}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`evening-seg-btn evening-now-btn ${liveClockMode ? 'is-active' : ''}`}
+              onClick={onEnableLiveNow}
+              title={liveT.nowTitle}
+            >
+              <span className="live-dot" aria-hidden="true" />
+              <span>{liveT.nowButton}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Scrollable Insights Body */}
+      <div className="sheet-scroll-body">
+        {/* Apple Weather Probability Card + Spectrum + Twilight Timeline */}
+        <div className="soft-card prob-card">
+          <div className="prob-top">
+            <div className="prob-left">
+              <span className="prob-num mono-num">{guide.combinedProbabilityPct} %</span>
+              <span className="zone-pill" data-zone={evaluation.zone}>
+                {t.criteria.zoneShort(evaluation.criterion, evaluation.zone)}
+              </span>
+            </div>
+            {viewMode === 'globe' && (
+              <button type="button" className="btn-primary pill-cta" onClick={onToggleView}>
+                <HorizonIcon size={14} />
+                <span>{t.nav.horizon}</span>
+              </button>
+            )}
+          </div>
+
+          <p className="prob-verdict">{guide.verdictDe}</p>
+
+          <div className="spectrum-bar" aria-hidden="true">
+            <span className="spectrum-dot" style={{ left: `${spectrumPos}%` }} />
+          </div>
+
+          {hasTimeline && (
+            <div className="twilight-timeline">
+              <div className="tl-labels mono-num">
+                <span>
+                  {isEvening ? t.inspector.sunsetShort : t.inspector.sunriseShort} {sunStr}
+                </span>
+                <strong>
+                  {t.inspector.peakLabel} {peakStr}
+                </strong>
+                <span>
+                  {isEvening ? t.inspector.moonsetShort : t.inspector.moonriseShort} {moonStr}
+                </span>
+              </div>
+              <div className="tl-track" aria-hidden="true">
+                <div className="tl-window" />
+                <div className="tl-peak" />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Compact Icon-Driven Direction & Hand Rule */}
+        {guide.directionDe && (
+          <div className="guide-compact">
+            <div className="guide-row-icon">
+              <span className="guide-badge-icon">
+                <CompassIcon size={15} />
+              </span>
+              <div className="guide-copy">
+                <strong className="mono-num">{guide.directionDe}</strong>
+                <span>{guide.handRuleDe}</span>
+              </div>
+            </div>
+
+            {guide.planetAnchorDe && <p className="guide-note">{guide.planetAnchorDe}</p>}
+
+            <details className="field-steps">
+              <summary>{t.inspector.fieldGuideSummary}</summary>
+              <p className="guide-equip">{guide.equipmentTipDe}</p>
+              <ol className="steps-list">
+                {guide.stepsDe.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+            </details>
           </div>
         )}
 
-        {!weatherLoading && weatherError && (
-          <p className="state-note">{weatherError}</p>
-        )}
-
-        {!weatherLoading && !weatherError && !weather && (
-          <p className="state-note">Kein Sonnenuntergang für Wetterabfrage verfügbar.</p>
-        )}
-
-        {!weatherLoading && weather && (
-          <>
-            <p className="weather-summary">{weather.summaryDe}</p>
-            <div className="metrics-strip">
-              <div className="metric-cell">
-                <span className="metric-label">Tiefe Wolken</span>
-                <span className="metric-val mono-num">
-                  {weather.cloudCoverLowPct !== null ? `${weather.cloudCoverLowPct} %` : '—'}
-                </span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Gesamt-Wolken</span>
-                <span className="metric-val mono-num">
-                  {weather.cloudCoverTotalPct !== null ? `${weather.cloudCoverTotalPct} %` : '—'}
-                </span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Sichtweite</span>
-                <span className="metric-val mono-num">
-                  {weather.visibilityMeters !== null
-                    ? `${(weather.visibilityMeters / 1000).toFixed(0)} km`
-                    : '—'}
-                </span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Dunst (AOD)</span>
-                <span className="metric-val mono-num">
-                  {weather.aerosolOpticalDepth !== null
-                    ? weather.aerosolOpticalDepth.toFixed(2)
-                    : '—'}
-                </span>
-              </div>
+        {/* Apple Weather 3-Tile Bento */}
+        <div className="weather-block">
+          {weatherLoading ? (
+            <div className="weather-skeleton" aria-busy="true" aria-label={t.inspector.weatherLoading}>
+              <div className="skeleton-line" />
+              <div className="skeleton-line short" />
             </div>
-          </>
-        )}
-      </div>
-
-      {/* Multi-Criterion Comparison Table (ICOP / Accurate Times standard) */}
-      <div className="inspector-section">
-        <div className="section-head">
-          <h3>Kriterien-Vergleich</h3>
+          ) : weatherError ? (
+            <p className="state-note">
+              {t.inspector.weatherErrorPrefix}: {weatherError}
+            </p>
+          ) : (
+            <>
+              <div className="weather-bento">
+                <div className="bento-tile">
+                  <span className="bento-head">
+                    <CloudIcon size={12} />
+                    {t.inspector.weatherLowCloud}
+                  </span>
+                  <span className="bento-val mono-num">
+                    {weather?.cloudCoverLowPct !== null && weather?.cloudCoverLowPct !== undefined
+                      ? `${weather.cloudCoverLowPct} %`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="bento-tile">
+                  <span className="bento-head">
+                    {weather?.visibilityMeters !== null && weather?.visibilityMeters !== undefined ? (
+                      <>
+                        <EyeIcon size={12} />
+                        {t.inspector.weatherVisibility}
+                      </>
+                    ) : (
+                      <>
+                        <CloudIcon size={12} />
+                        {t.inspector.weatherTotalCloud}
+                      </>
+                    )}
+                  </span>
+                  <span className="bento-val mono-num">
+                    {weather?.visibilityMeters !== null && weather?.visibilityMeters !== undefined
+                      ? `${(weather.visibilityMeters / 1000).toFixed(0)} km`
+                      : weather?.cloudCoverTotalPct !== null &&
+                          weather?.cloudCoverTotalPct !== undefined
+                        ? `${weather.cloudCoverTotalPct} %`
+                        : '—'}
+                  </span>
+                </div>
+                <div className="bento-tile">
+                  <span className="bento-head">
+                    <HazeIcon size={12} />
+                    {weatherShortLabel}
+                  </span>
+                  <span className="bento-val">{weatherQuality}</span>
+                </div>
+              </div>
+              {weatherSummaryText && <p className="weather-caption">{weatherSummaryText}</p>}
+            </>
+          )}
         </div>
-        <table className="criteria-table">
-          <thead>
-            <tr>
-              <th>Kriterium</th>
-              <th>Einschätzung</th>
-              <th className="num-col">Wert</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(Object.keys(CRITERIA) as CriterionId[]).map((id) => {
-              const ev = allCriteria[id];
-              const isSelected = id === activeCriterion;
-              return (
-                <tr
-                  key={id}
-                  className={isSelected ? 'is-selected' : ''}
-                  onClick={() => onCriterionChange(id)}
-                >
-                  <td>{CRITERIA[id].name}</td>
-                  <td>{ev.shortLabelDe}</td>
-                  <td className="num-col mono-num">
+
+        {/* Clean Multi-Criterion Comparison Card (strictly single-line rows) */}
+        <div className="soft-card crit-card">
+          {(Object.keys(CRITERIA) as CriterionId[]).map((id) => {
+            const ev = allCriteria[id];
+            const isSelected = id === activeCriterion;
+            const zoneLabel = t.criteria.zoneShort(id, ev.zone);
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`crit-item ${isSelected ? 'is-selected' : ''}`}
+                onClick={() => onCriterionChange(id)}
+                title={`${t.criteria.names[id]} · ${zoneLabel}`}
+              >
+                <span className="crit-left">
+                  <span
+                    className="crit-swatch"
+                    style={{
+                      backgroundColor:
+                        ev.zone === 'invisible' ||
+                        ev.zone === 'E' ||
+                        ev.zone === 'F' ||
+                        (ev.criterion !== 'yallop' && ev.zone === 'D')
+                          ? 'var(--color-ink-subtle)'
+                          : ev.colorHex,
+                    }}
+                  />
+                  <span className="crit-name">{t.criteria.names[id]}</span>
+                </span>
+                <span className="crit-right">
+                  <span className="crit-status">{zoneLabel}</span>
+                  <span className="crit-score mono-num">
                     {ev.score !== null ? ev.score.toFixed(2) : '—'}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Collapsible Expert Astronomical Data */}
-      <div className="inspector-section">
-        <button
-          type="button"
-          className="expert-toggle"
-          aria-expanded={showExpert}
-          onClick={() => setShowExpert((v) => !v)}
-        >
-          <span>Experten-Ephemeriden</span>
-          <span className="mono-num">{showExpert ? '−' : '+'}</span>
-        </button>
+        {/* Collapsible Expert Astronomical Data */}
+        <div className="expert-block">
+          <button
+            type="button"
+            className="expert-toggle"
+            aria-expanded={showExpert}
+            onClick={() => setShowExpert((v) => !v)}
+          >
+            <span>{t.inspector.expertTitle}</span>
+            <span className="mono-num">{showExpert ? '−' : '+'}</span>
+          </button>
 
-        {showExpert && (
-          <dl className="expert-grid mono-num">
-            <div>
-              <dt>Konjunktion (geo.)</dt>
-              <dd>{ephemeris.geocentricConjunction.toISOString().replace('T', ' ').slice(0, 19)} UTC</dd>
-            </div>
-            <div>
-              <dt>Konjunktion (topo.)</dt>
-              <dd>{ephemeris.topocentricConjunction.toISOString().replace('T', ' ').slice(0, 19)} UTC</dd>
-            </div>
-            <div>
-              <dt>{ephemeris.crescentType === 'evening' ? 'Sonnenuntergang' : 'Sonnenaufgang'}</dt>
-              <dd>
-                {ephemeris.sunsetOrSunrise
-                  ? formatLocalTime(ephemeris.sunsetOrSunrise, location.lon)
-                  : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt>{ephemeris.crescentType === 'evening' ? 'Monduntergang' : 'Mondaufgang'}</dt>
-              <dd>
-                {ephemeris.moonsetOrMoonrise
-                  ? formatLocalTime(ephemeris.moonsetOrMoonrise, location.lon)
-                  : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt>Lag-Zeit</dt>
-              <dd>{ephemeris.lagMinutes !== null ? `${ephemeris.lagMinutes.toFixed(1)} min` : '—'}</dd>
-            </div>
-            <div>
-              <dt>Mondalter</dt>
-              <dd>{ephemeris.moonAgeHours !== null ? `${ephemeris.moonAgeHours.toFixed(1)} h` : '—'}</dd>
-            </div>
-            {geom && (
-              <>
-                <div>
-                  <dt>ARCV (Höhendifferenz)</dt>
-                  <dd>{geom.arcv.toFixed(2)}°</dd>
-                </div>
-                <div>
-                  <dt>DAZ (Azimutdiff.)</dt>
-                  <dd>{geom.dazSigned >= 0 ? '+' : ''}{geom.dazSigned.toFixed(2)}°</dd>
-                </div>
-                <div>
-                  <dt>ARCL (Elongation)</dt>
-                  <dd>{geom.arcl.toFixed(2)}°</dd>
-                </div>
-                <div>
-                  <dt>Sichelbreite W&apos;</dt>
-                  <dd>{geom.crescentWidthArcmin.toFixed(3)}&apos;</dd>
-                </div>
-                <div>
-                  <dt>Halbmesser SD&apos;</dt>
-                  <dd>{geom.semiDiameterArcmin.toFixed(2)}&apos;</dd>
-                </div>
-                <div>
-                  <dt>Beleuchtung</dt>
-                  <dd>{(geom.illuminationFraction * 100).toFixed(2)} %</dd>
-                </div>
-                <div>
-                  <dt>Refraktion (T / p)</dt>
-                  <dd>
-                    {weather?.temperatureC !== null && weather?.temperatureC !== undefined
-                      ? `${weather.temperatureC.toFixed(0)} °C`
-                      : '10 °C'}{' '}
-                    /{' '}
-                    {weather?.pressureHpa !== null && weather?.pressureHpa !== undefined
-                      ? `${Math.round(weather.pressureHpa)} hPa`
-                      : '1010 hPa'}
-                  </dd>
-                </div>
-              </>
-            )}
-          </dl>
-        )}
+          {showExpert && (
+            <dl className="expert-grid mono-num">
+              <div>
+                <dt>{t.inspector.conjGeo}</dt>
+                <dd>{ephemeris.geocentricConjunction.toISOString().replace('T', ' ').slice(0, 19)} UTC</dd>
+              </div>
+              <div>
+                <dt>{t.inspector.conjTopo}</dt>
+                <dd>{ephemeris.topocentricConjunction.toISOString().replace('T', ' ').slice(0, 19)} UTC</dd>
+              </div>
+              <div>
+                <dt>{t.inspector.lagTime}</dt>
+                <dd>{ephemeris.lagMinutes !== null ? `${ephemeris.lagMinutes.toFixed(1)} min` : '—'}</dd>
+              </div>
+              <div>
+                <dt>{t.inspector.moonAge}</dt>
+                <dd>{ephemeris.moonAgeHours !== null ? `${ephemeris.moonAgeHours.toFixed(1)} h` : '—'}</dd>
+              </div>
+              {geom && (
+                <>
+                  <div>
+                    <dt>ARCV</dt>
+                    <dd>{geom.arcv.toFixed(2)}°</dd>
+                  </div>
+                  <div>
+                    <dt>DAZ</dt>
+                    <dd>
+                      {geom.dazSigned >= 0 ? '+' : ''}
+                      {geom.dazSigned.toFixed(2)}°
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t.inspector.elongation}</dt>
+                    <dd>{geom.arcl.toFixed(2)}°</dd>
+                  </div>
+                  <div>
+                    <dt>{t.inspector.crescentWidth}</dt>
+                    <dd>{geom.crescentWidthArcmin.toFixed(3)}&apos;</dd>
+                  </div>
+                  <div>
+                    <dt>{t.inspector.illumination}</dt>
+                    <dd>{(geom.illuminationFraction * 100).toFixed(2)} %</dd>
+                  </div>
+                  <div>
+                    <dt>{t.inspector.elevation}</dt>
+                    <dd>{Math.round(elevationDisplay)} m</dd>
+                  </div>
+                </>
+              )}
+            </dl>
+          )}
+        </div>
       </div>
     </aside>
   );

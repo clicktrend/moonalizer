@@ -4,6 +4,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { GridComputationResult, ObserverLocation } from '../core/types';
 import { renderGridToContourCanvas } from '../core/grid';
 import { getSubsolarPoint } from '../core/ephemeris';
+import { useI18n } from '../i18n';
 
 export type BasemapStyle = 'satellite' | 'dark';
 export type FlightMode = 'direct' | 'orbit';
@@ -92,19 +93,47 @@ function computeLimbPose(
   return { destination, direction, up };
 }
 
+/**
+ * Strictly locks or unlocks all Cesium globe mouse/touch interactions.
+ * Calling this after `cancelFlight()` and after every `flyTo()` prevents Cesium's
+ * internal flight tween cleanup from silently re-enabling `enableInputs`.
+ */
+function applyCameraInputLock(viewer: Cesium.Viewer, locked: boolean): void {
+  if (viewer.isDestroyed()) return;
+  const ctrl = viewer.scene.screenSpaceCameraController;
+  ctrl.enableInputs = !locked;
+  ctrl.enableRotate = !locked;
+  ctrl.enableTranslate = !locked;
+  ctrl.enableZoom = !locked;
+  ctrl.enableTilt = !locked;
+  ctrl.enableLook = !locked;
+}
+
 function flyToStep(
   viewer: Cesium.Viewer,
   options: Parameters<Cesium.Camera['flyTo']>[0],
+  shouldKeepLocked?: () => boolean,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (viewer.isDestroyed()) {
       resolve(false);
       return;
     }
+    const finalize = (completed: boolean) => {
+      if (shouldKeepLocked?.() && !viewer.isDestroyed()) {
+        applyCameraInputLock(viewer, true);
+        queueMicrotask(() => {
+          if (shouldKeepLocked?.() && !viewer.isDestroyed()) {
+            applyCameraInputLock(viewer, true);
+          }
+        });
+      }
+      resolve(completed);
+    };
     viewer.camera.flyTo({
       ...options,
-      complete: () => resolve(true),
-      cancel: () => resolve(false),
+      complete: () => finalize(true),
+      cancel: () => finalize(false),
     });
   });
 }
@@ -176,15 +205,13 @@ interface GlobeViewProps {
   selectedLocation: ObserverLocation;
   onSelectLocation: (loc: ObserverLocation) => void;
   basemap: BasemapStyle;
-  onBasemapChange: (style: BasemapStyle) => void;
   overlayOpacity: number;
-  onOverlayOpacityChange: (alpha: number) => void;
+  showGlobeClouds: boolean;
+  cloudOpacity: number;
   flyToTrigger: number;
   globeTime: Date | null;
-  redLightMode: boolean;
   cameraMode: 'globe' | 'horizon';
   flightMode: FlightMode;
-  onFlightModeChange: (mode: FlightMode) => void;
   horizonCenterAzDeg: number;
   horizonCovered: boolean;
   onDiveReady: () => void;
@@ -202,21 +229,28 @@ const BASEMAP_URLS: Record<BasemapStyle, { url: string; credit: string }> = {
   },
 };
 
+const SATELLITE_LABELS_URL =
+  'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+
+// Real-time geostationary IR satellite global cloud composite (transparent alpha PNG, updated every ~3h)
+function getGlobalCloudsUrl(): string {
+  const hourBucket = new Date().toISOString().slice(0, 13);
+  return `https://clouds.matteason.co.uk/images/4096x2048/clouds-alpha.png?h=${hourBucket}`;
+}
+
 export function GlobeView({
   grid,
   gridLoading,
   selectedLocation,
   onSelectLocation,
   basemap,
-  onBasemapChange,
   overlayOpacity,
-  onOverlayOpacityChange,
+  showGlobeClouds,
+  cloudOpacity,
   flyToTrigger,
   globeTime,
-  redLightMode,
   cameraMode,
   flightMode,
-  onFlightModeChange,
   horizonCenterAzDeg,
   horizonCovered,
   onDiveReady,
@@ -225,7 +259,9 @@ export function GlobeView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const basemapLayerRef = useRef<Cesium.ImageryLayer | null>(null);
+  const labelsLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const overlayLayerRef = useRef<Cesium.ImageryLayer | null>(null);
+  const cloudLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const terminatorLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const pinEntityRef = useRef<Cesium.Entity | null>(null);
   const prevCameraModeRef = useRef<'globe' | 'horizon'>(cameraMode);
@@ -236,6 +272,8 @@ export function GlobeView({
     selectedLocation,
     horizonCenterAzDeg,
     overlayOpacity,
+    showGlobeClouds,
+    cloudOpacity,
     globeTime,
     grid,
     flightMode,
@@ -244,6 +282,8 @@ export function GlobeView({
     selectedLocation,
     horizonCenterAzDeg,
     overlayOpacity,
+    showGlobeClouds,
+    cloudOpacity,
     globeTime,
     grid,
     flightMode,
@@ -256,6 +296,7 @@ export function GlobeView({
   onViewerReadyRef.current = onViewerReady;
 
   const [webglError, setWebglError] = useState<string | null>(null);
+  const { t } = useI18n();
 
   // Initialize CesiumJS Viewer once
   useEffect(() => {
@@ -266,6 +307,9 @@ export function GlobeView({
     if (ionToken) {
       Cesium.Ion.defaultAccessToken = ionToken;
     }
+
+    // Enable built-in Cesium RTL text shaping for Arabic, Urdu, and Persian globe pin labels
+    Cesium.Label.enableRightToLeftDetection = true;
 
     let viewer: Cesium.Viewer;
     try {
@@ -315,7 +359,7 @@ export function GlobeView({
     }
 
     // Initial camera: orbit view, or ground horizon if opened directly via ?view=horizon
-    viewer.scene.screenSpaceCameraController.enableInputs = cameraMode !== 'horizon';
+    applyCameraInputLock(viewer, cameraMode === 'horizon');
     if (cameraMode === 'horizon') {
       viewer.camera.setView({
         destination: Cesium.Cartesian3.fromDegrees(
@@ -361,7 +405,9 @@ export function GlobeView({
       }
       viewerRef.current = null;
       basemapLayerRef.current = null;
+      labelsLayerRef.current = null;
       overlayLayerRef.current = null;
+      cloudLayerRef.current = null;
       terminatorLayerRef.current = null;
       pinEntityRef.current = null;
     };
@@ -377,6 +423,10 @@ export function GlobeView({
       layers.remove(basemapLayerRef.current, true);
       basemapLayerRef.current = null;
     }
+    if (labelsLayerRef.current) {
+      layers.remove(labelsLayerRef.current, true);
+      labelsLayerRef.current = null;
+    }
 
     const cfg = BASEMAP_URLS[basemap];
     const provider = new Cesium.UrlTemplateImageryProvider({
@@ -389,6 +439,19 @@ export function GlobeView({
     layer.contrast = 1.08;
     layer.saturation = basemap === 'satellite' ? 0.85 : 0.9;
     basemapLayerRef.current = layer;
+
+    // Add crisp zoom-adaptive city names & borders over Satellite imagery (appears from regional zoom in, hidden in Horizon mode)
+    if (basemap === 'satellite') {
+      const labelsProvider = new Cesium.UrlTemplateImageryProvider({
+        url: SATELLITE_LABELS_URL,
+        credit: 'Esri World Boundaries & Places',
+        minimumLevel: 3,
+        maximumLevel: 16,
+      });
+      const labelsLayer = layers.addImageryProvider(labelsProvider);
+      labelsLayer.alpha = cameraMode === 'horizon' ? 0 : 0.88;
+      labelsLayerRef.current = labelsLayer;
+    }
   }, [basemap]);
 
   // Update visibility contour overlay on the globe when grid changes
@@ -452,25 +515,78 @@ export function GlobeView({
     terminatorLayerRef.current = termLayer;
   }, [globeTime, grid?.dateStr, cameraMode]);
 
-  // Update overlay & terminator visibility + Cesium moon sprite visibility per mode
+  // Load live global IR satellite cloud layer lazily when enabled (sits below terminator so night clouds naturally dim!)
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+
+    if (!showGlobeClouds) {
+      if (cloudLayerRef.current) {
+        cloudLayerRef.current.alpha = 0;
+      }
+      return;
+    }
+
+    if (cloudLayerRef.current) {
+      cloudLayerRef.current.alpha = cameraMode === 'horizon' ? 0 : cloudOpacity;
+      return;
+    }
+
+    let cancelled = false;
+    Cesium.SingleTileImageryProvider.fromUrl(getGlobalCloudsUrl(), {
+      rectangle: Cesium.Rectangle.MAX_VALUE,
+    })
+      .then((provider) => {
+        if (cancelled || viewer.isDestroyed() || cloudLayerRef.current) return;
+        const layers = viewer.imageryLayers;
+        // Insert just below terminator (if present) so night-side clouds darken naturally
+        const termIdx = terminatorLayerRef.current
+          ? layers.indexOf(terminatorLayerRef.current)
+          : -1;
+        const insertIdx = termIdx >= 0 ? termIdx : layers.length;
+        const cloudLayer = layers.addImageryProvider(provider, insertIdx);
+        cloudLayer.alpha =
+          prevCameraModeRef.current === 'horizon' || !latestRef.current.showGlobeClouds
+            ? 0
+            : latestRef.current.cloudOpacity;
+        cloudLayer.brightness = 1.04;
+        cloudLayerRef.current = cloudLayer;
+      })
+      .catch(() => {
+        // Silently ignore offline/network errors for optional cloud layer
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showGlobeClouds, cloudOpacity, cameraMode]);
+
+  // Update overlay, cloud & terminator visibility + Cesium moon sprite visibility per mode
   useEffect(() => {
     const viewer = viewerRef.current;
     if (overlayLayerRef.current) {
       overlayLayerRef.current.alpha = cameraMode === 'horizon' ? 0 : overlayOpacity;
     }
+    if (cloudLayerRef.current) {
+      cloudLayerRef.current.alpha =
+        cameraMode === 'horizon' || !showGlobeClouds ? 0 : cloudOpacity;
+    }
     if (terminatorLayerRef.current) {
       terminatorLayerRef.current.alpha = cameraMode === 'horizon' ? 0 : 1;
     }
+    if (labelsLayerRef.current) {
+      labelsLayerRef.current.alpha = cameraMode === 'horizon' ? 0 : 0.88;
+    }
     if (viewer && !viewer.isDestroyed()) {
       // Disable all globe drag/zoom/tilt inputs in Horizon mode so the observer's exact position stays locked
-      viewer.scene.screenSpaceCameraController.enableInputs = cameraMode !== 'horizon';
+      applyCameraInputLock(viewer, cameraMode === 'horizon');
       // Hide Cesium's low-res moon sprite in Horizon mode since our HUD renders the crisp bright-limb crescent
       if (viewer.scene.moon) {
         viewer.scene.moon.show = cameraMode !== 'horizon';
       }
       viewer.useDefaultRenderLoop = true;
     }
-  }, [overlayOpacity, cameraMode]);
+  }, [overlayOpacity, showGlobeClouds, cloudOpacity, cameraMode]);
 
   // Reposition camera cleanly when user switches city while already in Horizon mode
   useEffect(() => {
@@ -515,11 +631,15 @@ export function GlobeView({
 
     viewer.useDefaultRenderLoop = true;
     viewer.camera.cancelFlight();
+    // cancelFlight() can restore previous enableInputs from an earlier globe flight; enforce mode lock right after!
+    applyCameraInputLock(viewer, cameraMode === 'horizon');
 
     const {
       selectedLocation: loc,
       horizonCenterAzDeg: azDeg,
       overlayOpacity: opacity,
+      showGlobeClouds: cloudsOn,
+      cloudOpacity: cloudsAlpha,
       globeTime: gTime,
       grid: currentGrid,
       flightMode: activeFlightMode,
@@ -530,8 +650,11 @@ export function GlobeView({
       gTime ?? (currentGrid ? new Date(`${currentGrid.dateStr}T17:30:00Z`) : new Date());
 
     if (cameraMode === 'horizon') {
+      const stayLocked = () => prevCameraModeRef.current === 'horizon';
+      applyCameraInputLock(viewer, true);
       if (reducedMotion) {
         if (overlayLayerRef.current) overlayLayerRef.current.alpha = 0;
+        if (cloudLayerRef.current) cloudLayerRef.current.alpha = 0;
         if (terminatorLayerRef.current) terminatorLayerRef.current.alpha = 0;
         viewer.camera.setView({
           destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
@@ -541,6 +664,7 @@ export function GlobeView({
             roll: 0,
           },
         });
+        applyCameraInputLock(viewer, true);
         onDiveReadyRef.current();
         return;
       }
@@ -550,47 +674,61 @@ export function GlobeView({
           // Controlled helicopter landing:
           // Stage 1: Decelerate from orbit down to ~18 km over the city so satellite landmarks sharpen
           if (overlayLayerRef.current) overlayLayerRef.current.alpha = 0;
+          if (cloudLayerRef.current) cloudLayerRef.current.alpha = 0;
           if (terminatorLayerRef.current) terminatorLayerRef.current.alpha = 0;
 
           const approachHeight = Math.max(18000, (loc.elevationMeters ?? 0) + 18000);
-          const okApproach = await flyToStep(viewer, {
-            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, approachHeight),
-            orientation: {
-              heading: Cesium.Math.toRadians(azDeg),
-              pitch: Cesium.Math.toRadians(-72),
-              roll: 0,
+          const okApproach = await flyToStep(
+            viewer,
+            {
+              destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, approachHeight),
+              orientation: {
+                heading: Cesium.Math.toRadians(azDeg),
+                pitch: Cesium.Math.toRadians(-72),
+                roll: 0,
+              },
+              duration: 2.0,
+              easingFunction: Cesium.EasingFunction.CUBIC_OUT,
             },
-            duration: 2.0,
-            easingFunction: Cesium.EasingFunction.CUBIC_OUT,
-          });
+            stayLocked,
+          );
           if (!okApproach || !isActive()) return;
 
           // Stage 2: Gentle helicopter descent (18 km -> 1.5 km) while pitching up to survey city & western landmarks
           const hoverHeight = Math.max(1500, (loc.elevationMeters ?? 0) + 1200);
-          const okHover = await flyToStep(viewer, {
-            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, hoverHeight),
-            orientation: {
-              heading: Cesium.Math.toRadians(azDeg),
-              pitch: Cesium.Math.toRadians(-14),
-              roll: 0,
+          const okHover = await flyToStep(
+            viewer,
+            {
+              destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, hoverHeight),
+              orientation: {
+                heading: Cesium.Math.toRadians(azDeg),
+                pitch: Cesium.Math.toRadians(-14),
+                roll: 0,
+              },
+              duration: 2.2,
+              easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
             },
-            duration: 2.2,
-            easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
-          });
+            stayLocked,
+          );
           if (!okHover || !isActive()) return;
 
           // Stage 3: Settle gently onto the horizon (+5° pitch -> coastline bottom third, sky & Sun upper two-thirds)
-          const okSettle = await flyToStep(viewer, {
-            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
-            orientation: {
-              heading: Cesium.Math.toRadians(azDeg),
-              pitch: Cesium.Math.toRadians(5),
-              roll: 0,
+          const okSettle = await flyToStep(
+            viewer,
+            {
+              destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
+              orientation: {
+                heading: Cesium.Math.toRadians(azDeg),
+                pitch: Cesium.Math.toRadians(5),
+                roll: 0,
+              },
+              duration: 1.35,
+              easingFunction: Cesium.EasingFunction.CUBIC_OUT,
             },
-            duration: 1.35,
-            easingFunction: Cesium.EasingFunction.CUBIC_OUT,
-          });
+            stayLocked,
+          );
           if (okSettle && isActive()) {
+            applyCameraInputLock(viewer, true);
             onDiveReadyRef.current();
           }
           return;
@@ -599,57 +737,75 @@ export function GlobeView({
         // Orbit course: (1) Pull back -> (2) Orbit to Sun-limb -> (3) Roll to 12 o'clock -> (4) Controlled descent
         const camHeight = viewer.camera.positionCartographic?.height ?? 0;
         if (camHeight < 13500000) {
-          const ok1 = await flyToStep(viewer, {
-            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, 16500000),
-            orientation: {
-              heading: 0,
-              pitch: -Cesium.Math.PI_OVER_TWO,
-              roll: 0,
+          const ok1 = await flyToStep(
+            viewer,
+            {
+              destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, 16500000),
+              orientation: {
+                heading: 0,
+                pitch: -Cesium.Math.PI_OVER_TWO,
+                roll: 0,
+              },
+              duration: 0.65,
+              easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
             },
-            duration: 0.65,
-            easingFunction: Cesium.EasingFunction.SINUSOIDAL_IN_OUT,
-          });
+            stayLocked,
+          );
           if (!ok1 || !isActive()) return;
         }
 
         const limbNorthUp = computeLimbPose(loc.lat, loc.lon, sunTime, false);
-        const ok2 = await flyToStep(viewer, {
-          destination: limbNorthUp.destination,
-          orientation: {
-            direction: limbNorthUp.direction,
-            up: limbNorthUp.up,
+        const ok2 = await flyToStep(
+          viewer,
+          {
+            destination: limbNorthUp.destination,
+            orientation: {
+              direction: limbNorthUp.direction,
+              up: limbNorthUp.up,
+            },
+            duration: 1.3,
+            easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
           },
-          duration: 1.3,
-          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
-        });
+          stayLocked,
+        );
         if (!ok2 || !isActive()) return;
 
         const limbHorizonFlat = computeLimbPose(loc.lat, loc.lon, sunTime, true);
-        const ok3 = await flyToStep(viewer, {
-          destination: limbHorizonFlat.destination,
-          orientation: {
-            direction: limbHorizonFlat.direction,
-            up: limbHorizonFlat.up,
+        const ok3 = await flyToStep(
+          viewer,
+          {
+            destination: limbHorizonFlat.destination,
+            orientation: {
+              direction: limbHorizonFlat.direction,
+              up: limbHorizonFlat.up,
+            },
+            duration: 1.1,
+            easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
           },
-          duration: 1.1,
-          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
-        });
+          stayLocked,
+        );
         if (!ok3 || !isActive()) return;
 
         if (overlayLayerRef.current) overlayLayerRef.current.alpha = 0;
+        if (cloudLayerRef.current) cloudLayerRef.current.alpha = 0;
         if (terminatorLayerRef.current) terminatorLayerRef.current.alpha = 0;
 
-        const ok4 = await flyToStep(viewer, {
-          destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
-          orientation: {
-            heading: Cesium.Math.toRadians(azDeg),
-            pitch: Cesium.Math.toRadians(5),
-            roll: 0,
+        const ok4 = await flyToStep(
+          viewer,
+          {
+            destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, groundHeight),
+            orientation: {
+              heading: Cesium.Math.toRadians(azDeg),
+              pitch: Cesium.Math.toRadians(5),
+              roll: 0,
+            },
+            duration: 1.9,
+            easingFunction: Cesium.EasingFunction.CUBIC_OUT,
           },
-          duration: 1.9,
-          easingFunction: Cesium.EasingFunction.CUBIC_OUT,
-        });
+          stayLocked,
+        );
         if (ok4 && isActive()) {
+          applyCameraInputLock(viewer, true);
           onDiveReadyRef.current();
         }
       })();
@@ -660,6 +816,7 @@ export function GlobeView({
     // Returning from Horizon -> Globe:
     if (reducedMotion) {
       if (overlayLayerRef.current) overlayLayerRef.current.alpha = opacity;
+      if (cloudLayerRef.current) cloudLayerRef.current.alpha = cloudsOn ? cloudsAlpha : 0;
       if (terminatorLayerRef.current) terminatorLayerRef.current.alpha = 1;
       viewer.camera.setView({
         destination: Cesium.Cartesian3.fromDegrees(loc.lon, loc.lat, 10500000),
@@ -688,6 +845,7 @@ export function GlobeView({
         if (!okLift || !isActive()) return;
 
         if (overlayLayerRef.current) overlayLayerRef.current.alpha = opacity;
+        if (cloudLayerRef.current) cloudLayerRef.current.alpha = cloudsOn ? cloudsAlpha : 0;
         if (terminatorLayerRef.current) terminatorLayerRef.current.alpha = 1;
 
         await flyToStep(viewer, {
@@ -716,6 +874,7 @@ export function GlobeView({
       if (!okBack1 || !isActive()) return;
 
       if (overlayLayerRef.current) overlayLayerRef.current.alpha = opacity;
+      if (cloudLayerRef.current) cloudLayerRef.current.alpha = cloudsOn ? cloudsAlpha : 0;
       if (terminatorLayerRef.current) terminatorLayerRef.current.alpha = 1;
 
       await flyToStep(viewer, {
@@ -751,7 +910,7 @@ export function GlobeView({
       position: pos,
       point: {
         pixelSize: 11,
-        color: Cesium.Color.fromCssColorString(redLightMode ? '#ff3b30' : '#f5b942'),
+        color: Cesium.Color.fromCssColorString('#f5b942'),
         outlineColor: Cesium.Color.fromCssColorString('#060911'),
         outlineWidth: 2.5,
       },
@@ -768,7 +927,7 @@ export function GlobeView({
           }
         : undefined,
     });
-  }, [selectedLocation, redLightMode]);
+  }, [selectedLocation]);
 
   // Smooth fly-to when triggered (search or GPS or preset) — only while in globe mode
   useEffect(() => {
@@ -788,72 +947,19 @@ export function GlobeView({
   if (webglError) {
     return (
       <div className="globe-fallback" role="alert">
-        <h3>3D-Globus nicht verfügbar</h3>
+        <h3>{t.globe.webglUnavailableTitle}</h3>
         <p>{webglError}</p>
-        <p>Wechsle oben auf die Horizont-Ansicht, um alle Berechnungen ohne WebGL zu nutzen.</p>
+        <p>{t.globe.webglUnavailableHint}</p>
       </div>
     );
   }
 
   return (
-    <div className={`globe-stage ${redLightMode ? 'is-redlight' : ''}`}>
+    <div className="globe-stage">
       <div ref={containerRef} className="cesium-mount" />
-
-      {cameraMode === 'globe' && (
-        <div className="globe-hud-toolbar" aria-label="Globus-Steuerung">
-          <div className="basemap-switch" role="group" aria-label="Flugkurs beim Übergang">
-            <button
-              type="button"
-              className={`chip-toggle ${flightMode === 'direct' ? 'is-active' : ''}`}
-              onClick={() => onFlightModeChange('direct')}
-              title="Kontrollierte Hubschrauber-Landung über die Stadt zum Horizont (Satellitenbild & Landmarken sichtbar)"
-            >
-              Flug: Landung
-            </button>
-            <button
-              type="button"
-              className={`chip-toggle ${flightMode === 'orbit' ? 'is-active' : ''}`}
-              onClick={() => onFlightModeChange('orbit')}
-              title="Rauszoomen, um die Erde zur Sonne schwenken, auf 12 Uhr drehen, dann eintauchen"
-            >
-              Orbit
-            </button>
-          </div>
-
-          <div className="basemap-switch" role="group" aria-label="Kartenstil">
-            <button
-              type="button"
-              className={`chip-toggle ${basemap === 'satellite' ? 'is-active' : ''}`}
-              onClick={() => onBasemapChange('satellite')}
-            >
-              Satellit
-            </button>
-            <button
-              type="button"
-              className={`chip-toggle ${basemap === 'dark' ? 'is-active' : ''}`}
-              onClick={() => onBasemapChange('dark')}
-            >
-              Dunkel
-            </button>
-          </div>
-
-          <label className="opacity-control">
-            <span>Deckkraft</span>
-            <input
-              type="range"
-              min={0.15}
-              max={1}
-              step={0.05}
-              value={overlayOpacity}
-              onChange={(e) => onOverlayOpacityChange(Number(e.target.value))}
-            />
-          </label>
-        </div>
-      )}
-
-      {gridLoading && (
-        <div className="globe-computing-badge" role="status" aria-live="polite">
-          Berechne Konturen …
+      {gridLoading && cameraMode === 'globe' && (
+        <div className="globe-computing-badge glass-panel" role="status" aria-live="polite">
+          {t.legend.computingContours}
         </div>
       )}
     </div>
